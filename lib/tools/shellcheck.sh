@@ -7,7 +7,7 @@
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
 
-SHELLCHECK_VERSION=${SHELLCHECK_VERSION:-0.11.0} # https://github.com/koalaman/shellcheck/releases
+SHELLCHECK_VERSION=${SHELLCHECK_VERSION:-0.12.0} # https://github.com/koalaman/shellcheck/releases
 
 SRC="$(
 	cd "$(dirname "$0")/../.."
@@ -51,7 +51,7 @@ if [[ ! -f "${SHELLCHECK_BIN}" ]]; then
 	echo "MACHINE: ${MACHINE}"
 	echo "Down URL: ${DOWN_URL}"
 	echo "SHELLCHECK_BIN: ${SHELLCHECK_BIN}"
-	curl -fLo "${SHELLCHECK_BIN}.tar.xz" "${DOWN_URL}" || {
+	curl --retry 5 -fLo "${SHELLCHECK_BIN}.tar.xz" "${DOWN_URL}" || {
 		echo "download of shellcheck failed from ${DOWN_URL}"
 		rm -f "${SHELLCHECK_BIN}.tar.xz"
 		exit 1

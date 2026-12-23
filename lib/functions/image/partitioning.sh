@@ -81,7 +81,7 @@ function prepare_partitions() {
 	mkfs[xfs]=xfs
 	# mkfs[nfs] is empty
 
-	mountopts[ext4]=',commit=120,errors=remount-ro' # EXT4 default: 5 (https://www.man7.org/linux/man-pages/man5/ext4.5.html)
+	mountopts[ext4]=',errors=remount-ro' # commit= comes from the tuning profile (TUNING_PROFILE), applied on first boot
 	# mountopts[ext2] is empty
 	# mountopts[fat] is empty
 	# mountopts[f2fs] is empty
@@ -91,12 +91,14 @@ function prepare_partitions() {
 	# mountopts[nfs] is empty
 
 	# default BOOTSIZE to use if not specified
-	DEFAULT_BOOTSIZE=256 # MiB
+	# One arm64 kernel in /boot is about 270 MiB: Image, initrd and uInitrd, and
+	# the DTBs of all vendors. A kernel upgrade keeps two kernels for a moment.
+	DEFAULT_BOOTSIZE=1024 # MiB
 	# FAT32 /boot has no symlinks, so the kernel package copies the image into
 	# place rather than linking it: /boot has to hold both vmlinuz-<ver> and the
-	# copy u-boot boots. 256 MiB does not fit that for two installed branches on
+	# copy u-boot boots. 512 MiB does not fit that for two installed branches on
 	# arm64, which is what leaves a kernel package stuck in iF.
-	DEFAULT_BOOTSIZE_FAT=512 # MiB
+	DEFAULT_BOOTSIZE_FAT=1024 # MiB
 	SECTOR_SIZE=${SECTOR_SIZE:-512}
 	# size of UEFI partition. 0 for no UEFI. Don't mix UEFISIZE>0 and BOOTSIZE>0
 	UEFISIZE=${UEFISIZE:-0}
@@ -157,9 +159,28 @@ function prepare_partitions() {
 	if [[ -n $FIXED_IMAGE_SIZE && $FIXED_IMAGE_SIZE =~ ^[0-9]+$ ]]; then
 		display_alert "Using user-defined image size" "$FIXED_IMAGE_SIZE MiB" "info"
 		sdsize=$FIXED_IMAGE_SIZE
-		# basic sanity check
-		if [[ $ROOTFS_TYPE != nfs && $ROOTFS_TYPE != btrfs && $sdsize -lt $rootfs_size ]]; then
-			exit_with_error "User defined image size is too small" "$sdsize <= $rootfs_size"
+		# basic sanity check: the partitions must fit. With nfs, /boot takes the
+		# rest of the image. btrfs compresses the rootfs: no root minimum.
+		local needed=$((OFFSET + UEFISIZE))
+		[[ -n $biospart ]] && needed=$((needed + BIOSSIZE))
+		[[ $ROOTFS_TYPE != nfs ]] && needed=$((needed + BOOTSIZE))
+		if [[ $ROOTFS_TYPE != nfs ]]; then
+			# The files of the EFI and /boot partitions are not on root. Each must fit its partition.
+			local efi_files=0 boot_files=0 efi_dir="${UEFI_MOUNT_POINT:-}"
+			if [[ -n $uefipart && -n $efi_dir && -d "${SDCARD}${efi_dir}" ]]; then
+				efi_files=$(du --apparent-size -sm "${SDCARD}${efi_dir}" | cut -f1)
+				((efi_files <= UEFISIZE)) || exit_with_error "EFI partition is too small" "${efi_dir}: ${efi_files} MiB of files, UEFISIZE=${UEFISIZE} MiB"
+			fi
+			if [[ -n $bootpart && -d "${SDCARD}/boot" ]]; then
+				boot_files=$(du --apparent-size -sm "${SDCARD}/boot" | cut -f1)
+				# An EFI partition inside /boot (/boot/efi) is counted once.
+				[[ $efi_dir == /boot/* ]] && boot_files=$((boot_files - efi_files))
+				((boot_files <= BOOTSIZE)) || exit_with_error "/boot partition is too small" "${boot_files} MiB of files, BOOTSIZE=${BOOTSIZE} MiB"
+			fi
+			[[ $ROOTFS_TYPE != btrfs ]] && needed=$((needed + rootfs_size - efi_files - boot_files))
+		fi
+		if [[ $sdsize -lt $needed ]]; then
+			exit_with_error "User defined image size is too small" "FIXED_IMAGE_SIZE=$sdsize MiB, needs at least $needed MiB (OFFSET=$OFFSET BIOSSIZE=$BIOSSIZE UEFISIZE=$UEFISIZE BOOTSIZE=$BOOTSIZE)"
 		fi
 	else
 		local imagesize=$(($rootfs_size + $OFFSET + $BOOTSIZE + $UEFISIZE + $EXTRA_ROOTFS_MIB_SIZE)) # MiB
@@ -354,10 +375,12 @@ function prepare_partitions() {
 				echo "UMASK=0077" > "${SDCARD}/etc/initramfs-tools/conf.d/key-umask.conf"
 				echo "" >> "${SDCARD}/etc/cryptsetup-initramfs/conf-hook"
 				echo "KEYFILE_PATTERN=${luks_key_file}" >> "${SDCARD}/etc/cryptsetup-initramfs/conf-hook"
+				# All copies of the image share this key. The user makes new keys
+				# with armbian-config (armbian-luks-rekey). It is not automatic.
 			fi
 			# map the LUKS container partition via its UUID to be the 'cryptroot' device
 			physical_root_part_uuid="$(blkid -s UUID -o value "$physical_rootdevice")"
-			echo "$CRYPTROOT_MAPPER UUID=${physical_root_part_uuid} ${luks_key_file} luks" >> "${SDCARD}/etc/crypttab"
+			echo "$CRYPTROOT_MAPPER UUID=${physical_root_part_uuid} ${luks_key_file} luks,initramfs" >> "${SDCARD}/etc/crypttab"
 			run_host_command_logged cat "${SDCARD}/etc/crypttab"
 		fi
 
@@ -460,7 +483,7 @@ function prepare_partitions() {
 	##
 
 	display_alert "Writing /tmp as tmpfs in chroot fstab" "$SDCARD/etc/fstab" "debug"
-	echo "tmpfs /tmp tmpfs defaults,nosuid 0 0" >> "${SDCARD}/etc/fstab"
+	echo "tmpfs /tmp tmpfs defaults,nosuid,nodev 0 0" >> "${SDCARD}/etc/fstab"
 
 	call_extension_method "format_partitions" <<- 'FORMAT_PARTITIONS'
 		*if you created your own partitions, this would be a good time to format them*
@@ -530,7 +553,27 @@ function prepare_partitions() {
 
 	# complement extlinux config if it exists; remove armbianEnv in this case.
 	if [[ -f "${SDCARD}/boot/extlinux/extlinux.conf" ]]; then
-		echo "  append root=$rootfs $SRC_CMDLINE $MAIN_CMDLINE" >> "${SDCARD}/boot/extlinux/extlinux.conf"
+		local extlinux_cmdline="${SRC_CMDLINE} ${MAIN_CMDLINE}"
+		# Same rule as GRUB and bcm2711: with Plymouth, the splash on all images (the logo on
+		# desktops, the progress line on CLI images); BOOT_LOGO=no keeps the messages.
+		# The splash stays off the serial console. No 'quiet': the serial console keeps the
+		# kernel messages, and the splash covers them on the screen.
+		local -a cmdline_words kept_words=()
+		local word
+		read -r -a cmdline_words <<< "${extlinux_cmdline}"
+		if [[ "${PLYMOUTH}" == "yes" && "${BOOT_LOGO}" != "no" ]]; then
+			[[ " ${extlinux_cmdline} " == *" splash "* ]] || extlinux_cmdline+=" splash"
+			[[ " ${extlinux_cmdline} " == *" plymouth.ignore-serial-consoles "* ]] || extlinux_cmdline+=" plymouth.ignore-serial-consoles"
+		else
+			for word in "${cmdline_words[@]}"; do
+				[[ "${word}" == "splash" || "${word}" == splash=* || "${word}" == plymouth.* ]] || kept_words+=("${word}")
+			done
+			# Debian's initramfs starts Plymouth also without 'splash': it then shows its
+			# text fallback over the boot messages, on the screen and the serial console.
+			[[ "${PLYMOUTH}" == "yes" ]] && kept_words+=("plymouth.enable=0")
+			extlinux_cmdline="${kept_words[*]}"
+		fi
+		echo "  append root=$rootfs $extlinux_cmdline" >> "${SDCARD}/boot/extlinux/extlinux.conf"
 		display_alert "extlinux.conf exists" "removing armbianEnv.txt" "info"
 		[[ -f "${SDCARD}/boot/armbianEnv.txt" ]] && run_host_command_logged rm -v "${SDCARD}/boot/armbianEnv.txt"
 	fi

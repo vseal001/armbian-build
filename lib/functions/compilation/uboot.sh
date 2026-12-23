@@ -274,7 +274,7 @@ function compile_uboot_target() {
 
 	display_alert "${uboot_prefix}Compiling u-boot" "${version} ${target_make} with gcc '${gcc_version_main}'" "info"
 	declare -g if_error_detail_message="${uboot_prefix}Failed to build u-boot ${version} ${target_make}"
-	do_with_compile_wrapper do_with_ccache_statistics run_host_command_logged_long_running \
+	do_with_compile_wrapper run_host_command_logged_long_running \
 		"env" "-i" "${uboot_make_envs[@]}" \
 		pipetty make "$target_make" "$CTHREADS" "${cross_compile}"
 
@@ -508,6 +508,7 @@ function compile_uboot() {
 	display_alert "Preparing u-boot general packaging" "${version} ${target_make}"
 
 	local -a postinst_functions=()
+	local uboot_package_depends=""
 	local destination="${uboottempdir}"
 
 	call_extension_method "pre_package_uboot_image" <<- 'PRE_PACKAGE_UBOOT_IMAGE'
@@ -515,6 +516,7 @@ function compile_uboot() {
 		This should be implemented by the config to tweak the uboot package, after the board or family has had the chance to.
 		You can write to `$destination` here and it will be packaged.
 		You can also append to the `postinst_functions` array, and the _content_ of those functions will be added to the postinst script.
+		Set `uboot_package_depends` to add runtime package dependencies.
 	PRE_PACKAGE_UBOOT_IMAGE
 
 	# Let's binwalk each file in the resulting package for analysis purposes
@@ -552,6 +554,10 @@ function compile_uboot() {
 		# Armbian u-boot install script for linux-u-boot-${BOARD}-${BRANCH} ${artifact_version}
 		# This file provides functions for deploying u-boot to a block device.
 		DIR=/usr/lib/$uboot_name
+		${BOOTLOADER_BOOTS_FROM:+BOOTLOADER_BOOTS_FROM=\"${BOOTLOADER_BOOTS_FROM}\"}
+		${BOOTLOADER_MTD_IMAGE:+BOOTLOADER_MTD_IMAGE=\"${BOOTLOADER_MTD_IMAGE}\"}
+		${BOOTLOADER_MTD_IMAGE_SATA:+BOOTLOADER_MTD_IMAGE_SATA=\"${BOOTLOADER_MTD_IMAGE_SATA}\"}
+		${OFFSET:+BOOTLOADER_RESERVED_MIB=\"${OFFSET}\"}
 		$(declare -f write_uboot_platform || true)
 		$(declare -f write_uboot_platform_mtd || true)
 		$(declare -f write_uboot_platform_ufs || true)
@@ -605,6 +611,9 @@ function compile_uboot() {
 		Description: Das U-Boot for ${BOARD}
 		 ${artifact_version_reason:-"${version}"}
 	EOF
+	if [[ -n "${uboot_package_depends}" ]]; then
+		printf 'Depends: %s\n' "${uboot_package_depends}" >> "${uboottempdir}/DEBIAN/control"
+	fi
 
 	# copy license files, config, etc.
 	[[ -f .config && -n $BOOTCONFIG ]] && run_host_command_logged cp .config "$uboottempdir/usr/lib/u-boot/${BOOTCONFIG}" # legacy and @TODO should be removed as it has only the last target; we now have per-target configs and defconfigs
@@ -630,6 +639,7 @@ function uboot_postinst_base() {
 	# shellcheck source=/dev/null
 	source /usr/lib/u-boot/platform_install.sh
 
+	uboot_write_status=0
 	if [ "${FORCE_UBOOT_UPDATE:-no}" == "yes" ]; then
 		#recognize_root
 		root_uuid=$(sed -e 's/^.*root=//' -e 's/ .*$//' < /proc/cmdline)
@@ -639,6 +649,7 @@ function uboot_postinst_base() {
 		root_partition_device=/dev/$root_partition_device_name
 
 		write_uboot_platform "$DIR" "${root_partition_device}"
+		uboot_write_status=$?
 		sync
 	fi
 }

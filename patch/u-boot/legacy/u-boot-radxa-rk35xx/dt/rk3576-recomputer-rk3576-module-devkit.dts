@@ -14,6 +14,11 @@
 	model = "reComputer RK3576 Module Dev Kit";
 	compatible = "seeed,recomputer-rk3576-module-devkit", "rockchip,rk3576";
 
+	/* eMMC first; SD card stays as rescue fallback */
+	chosen {
+		u-boot,spl-boot-order = &sdhci, &sdmmc, "same-as-spl";
+	};
+
 	/* Board regulators required by rk3576-rk806.dtsi */
 	vcc_sys: vcc5v0-sys {
 		u-boot,dm-spl;
@@ -86,6 +91,10 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c2m0_xfer>;
 	u-boot,dm-pre-reloc;
+	u-boot,dm-spl;
+};
+
+&pcfg_pull_none_smt {
 	u-boot,dm-spl;
 };
 

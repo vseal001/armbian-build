@@ -247,6 +247,9 @@ class PatchFileInDir:
 	@staticmethod
 	def split_description_and_patch(full_message_text: str) -> tuple["str | None", str]:
 		separator = "\n---\n"
+		# An empty description leaves the "---" separator at the very start, with no "\n" before it.
+		if re.match(r"---\r?\n", full_message_text):
+			return None, full_message_text
 		# check if the separator is in the patch, if so, split
 		if separator in full_message_text:
 			# Split at the last separator that the patch itself follows, so a footer after the
@@ -260,7 +263,12 @@ class PatchFileInDir:
 			desc = full_message_text[:separator_pos]
 			patch = full_message_text[separator_pos + len(separator):]
 			return desc, patch
-		else:  # no separator, so no description, patch is the full message
+		else:
+			# No "---" separator: b4 omits it when nothing (no diffstat, no notes) sits under it.
+			# Split where the diff starts, like git mailinfo does; else there's no description.
+			patch_start = re.search(r"\n(?=diff --git |--- \S[^\n]*\n\+\+\+ )", full_message_text)
+			if patch_start:
+				return full_message_text[:patch_start.start()], full_message_text[patch_start.start() + 1:]
 			desc = None
 			patch = full_message_text
 		return desc, patch
@@ -960,6 +968,10 @@ def perform_git_archeology(
 	all_commits: list = []
 	for found_file in patch_file_paths:
 		relative_file_path = os.path.relpath(found_file, base_armbian_src_dir)
+		if relative_file_path.startswith(".."):
+			# Not in the repo at all (eg: a patch in an USERPATCHES_PATH elsewhere); git has no history for it, and would bomb.
+			log.info(f"- Skipping archeology for {found_file}, it is outside of the repo")
+			continue
 		hexshas = armbian_git_repo.git.log('--pretty=%H', '--follow', '--find-copies-harder', '--', relative_file_path) \
 			.split('\n')
 		log.info(f"- Trying to recover description for {relative_file_path} from {len(hexshas)} commits")

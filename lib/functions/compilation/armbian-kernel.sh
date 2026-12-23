@@ -78,6 +78,12 @@ function armbian_kernel_config__disable_various_options() {
 	opts_val["LOCALVERSION"]='""' # Must be empty; make is later invoked with LOCALVERSION and it adds up
 }
 
+# Disable DMABUF_DEBUG, which is enabled by default by DEBUG_KERNEL (which is enabled by EXPERT) since v7.3-rc4.
+# It breaks video rendering on rockchip and msm, at least.
+function armbian_kernel_config__disable_dmabuf_debug() {
+	opts_n+=("DMABUF_DEBUG")
+}
+
 # Forces 48-bit virtual and physical addressing on ARM64 architectures.
 # Ensures consistent memory addressing across all ARM64 builds by setting
 # both virtual address (VA) and physical address (PA) bits to 48.
@@ -141,6 +147,7 @@ function armbian_kernel_config__600_enable_ebpf_and_btf_info() {
 			"BPF_JIT" "BPF_JIT_DEFAULT_ON" "FTRACE_SYSCALLS" "PROBE_EVENTS_BTF_ARGS" "BPF_KPROBE_OVERRIDE" # eBPF == on
 			"BPF_UNPRIV_DEFAULT_OFF"
 			"DEBUG_INFO" "DEBUG_INFO_DWARF5" "DEBUG_INFO_BTF" "DEBUG_INFO_BTF_MODULES" # BTF & CO-RE == on
+			"MODULE_ALLOW_BTF_MISMATCH"                                            # Load modules with a mismatched split BTF instead of rejecting them
 		)
 
 		# Extra eBPF-related stuff for eBPF tooling like Tetragon
@@ -510,6 +517,37 @@ function armbian_kernel_config__enable_various_filesystems() {
 	opts_m+=("EROFS_FS")           # Enhanced Read-Only FS (useful for Docker images)
 }
 
+# Enables dm-crypt for an encrypted root (CRYPTROOT_ENABLE, armbian-install).
+# BLK_DEV_DM is built-in: DM_INIT and a built-in DM_VERITY need it, and =m would downgrade them.
+function armbian_kernel_config__enable_dm_crypt() {
+	opts_y+=("MD")          # Parent menu of the device mapper
+	opts_y+=("BLK_DEV_DM")  # Device mapper core
+	opts_m+=("DM_CRYPT")    # dm-crypt target (cryptsetup, LUKS)
+	opts_m+=("CRYPTO_XTS")  # aes-xts-plain64, the LUKS default cipher mode
+}
+
+# Enables SMB/CIFS file sharing as modules: the client and the ksmbd server.
+function armbian_kernel_config__enable_smb_cifs() {
+	opts_y+=("NETWORK_FILESYSTEMS") # Parent menu, off in some minimal configs
+	opts_m+=("CIFS")                # SMB client (mount -t cifs)
+	opts_y+=("CIFS_XATTR")          # Extended attributes
+	opts_y+=("CIFS_POSIX")          # POSIX extensions
+	opts_y+=("CIFS_UPCALL")         # Kerberos through cifs.upcall
+	opts_y+=("CIFS_DFS_UPCALL")     # DFS referrals
+
+	# ksmbd does not exist before kernel 5.15.
+	if linux-version compare "${KERNEL_MAJOR_MINOR}" ge 5.15; then
+		opts_m+=("SMB_SERVER") # ksmbd, in-kernel SMB3 server
+	fi
+}
+
+# Enables Ceph clients as modules: CephFS and RBD block devices.
+function armbian_kernel_config__enable_ceph() {
+	opts_y+=("NETWORK_FILESYSTEMS") # Parent menu, off in some minimal configs
+	opts_m+=("CEPH_FS")             # CephFS client (mount -t ceph)
+	opts_m+=("BLK_DEV_RBD")         # RADOS block device (/dev/rbdX)
+}
+
 # Enables Docker support by configuring a comprehensive set of kernel options required for Docker functionality.
 #   sets a wide range of kernel configuration options necessary for Docker, including support for
 #   control groups (cgroups), networking, security, and various netfilter
@@ -585,7 +623,15 @@ function armbian_kernel_config__enable_docker_support() {
 	# Keyring and resource management
 	opts_y+=("PERSISTENT_KEYRINGS") # Enables persistent keyring support
 	opts_m+=("RESOURCE_COUNTERS")   # Enables resource counters support in cgroups
-	opts_y+=("RT_GROUP_SCHED")      # Enables real-time group scheduling
+	# Real-time group scheduling. When active, systemd's cgroups get no RT time, so
+	# rtkit cannot give PipeWire real-time priority (audio dropouts). From 6.16, keep it
+	# built but off by default (rt_group_sched=1 turns it on). Before, leave it out.
+	if linux-version compare "${KERNEL_MAJOR_MINOR}" ge 6.16; then
+		opts_y+=("RT_GROUP_SCHED")
+		opts_y+=("RT_GROUP_SCHED_DEFAULT_DISABLED")
+	else
+		opts_n+=("RT_GROUP_SCHED")
+	fi
 	# Security features
 	opts_y+=("SECURITY_APPARMOR") # Enables AppArmor security module support
 	opts_y+=("SECCOMP")           # Enables seccomp (secure computing) support
@@ -599,6 +645,25 @@ function armbian_kernel_config__enable_docker_support() {
 	opts_y+=("XFRM")      # Enables transform (XFRM) framework support
 	opts_m+=("XFRM_ALGO") # Enables cryptographic algorithm support for XFRM
 	opts_m+=("XFRM_USER") # Enables user space XFRM framework support
+}
+
+# Makes AppArmor the active major LSM on all kernels, as in Debian and Ubuntu.
+#
+# Only one exclusive LSM runs: the first one in CONFIG_LSM that is built in.
+# SELinux, Smack and TOMOYO stay built in. Select one at boot with security=<name>.
+# LSMs in the list that the kernel does not build are ignored.
+# tomoyo is left out: it is not exclusive, so listing it also activates it.
+# loadpin is left out: some configs set LOADPIN_ENFORCE, which blocks module loading.
+function armbian_kernel_config__enable_apparmor() {
+	opts_y+=("SECURITY")          # LSM framework, AppArmor depends on it
+	opts_y+=("SECURITY_APPARMOR") # AppArmor
+	# A string option: opts_val loses the quotes. Without .config, only hash it.
+	declare lsm="landlock,lockdown,yama,safesetid,integrity,apparmor,selinux,smack,ipe,bpf"
+	if [[ -f .config ]]; then
+		kernel_config_set_string "LSM" "${lsm}"
+	else
+		kernel_config_modifying_hashes+=("LSM=\"${lsm}\"")
+	fi
 }
 
 # Enables live system access to the kernel configuration via /proc/config.gz.
@@ -659,6 +724,26 @@ function armbian_kernel_config__enable_ntsync() {
 #
 # All changes are logged via display_alert for debugging purposes.
 # +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+# Forces kernel options to "n", also over an Armbian default from armbian_kernel_config.
+# Use it in a custom_kernel_config hook. A plain opts_n entry loses: opts_y and opts_m apply later.
+# Parameters:
+#   $@ - options: kernel option names without the CONFIG_ prefix
+function kernel_config_force_n() {
+	declare opt keep o
+	declare -a filtered
+	for opt in "$@"; do
+		for keep in opts_y opts_m; do
+			declare -n arr="${keep}"
+			filtered=()
+			for o in "${arr[@]}"; do [[ "${o}" == "${opt}" ]] || filtered+=("${o}"); done
+			arr=("${filtered[@]}")
+			unset -n arr
+		done
+		unset 'opts_val[$opt]'
+		opts_n+=("${opt}")
+	done
+}
 
 # Sets a kernel configuration option to build as a loadable module (=m).
 # Parameters:

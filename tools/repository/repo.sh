@@ -6,7 +6,8 @@ KEEP_SOURCES=true          # Keep source packages when adding to repo (don't del
 FORCE_ADD=false            # Force re-adding packages even if they already exist in repo
 FORCE_PUBLISH=true         # Force publishing even when no packages to add
 GPG_PARAMS=()              # Global GPG parameters array (set by get_gpg_signing_params)
-KEEP_MULTIPLE_VERSIONS=true # Keep multiple versions for kernel/dtb/u-boot packages
+KEEP_MULTIPLE_VERSIONS=true # Keep several versions of kernel, dtb and headers packages
+KERNEL_VERSIONS_TO_KEEP="${KERNEL_VERSIONS_TO_KEEP:-10}" # How many: the newest ones (-K or environment)
 
 # Log message to syslog (view with: journalctl -t repo-management -f)
 log() {
@@ -49,9 +50,9 @@ drop_unsupported_releases() {
 		supported_releases=()
 	else
 		log "Cleanup: dropping unsupported releases"
-		# Same release list publishing() uses. The old `grep -rw <files>` had no
-		# pattern, so grep took the first file as the pattern, matched nothing, and
-		# every release was treated as unsupported and unpublished on each update.
+		# Same release list publishing() uses: eos releases stay published. The old
+		# `grep -rw <files>` had no pattern, so grep took the first file as the
+		# pattern, matched nothing, and unpublished every release on each update.
 		supported_releases=($(grep -l . config/distributions/*/support | cut -d"/" -f3))
 	fi
 
@@ -97,6 +98,81 @@ showall() {
 
 
 # Add .deb packages to repository component
+# Packages that keep several versions in one component: kernel, dtb and
+# headers, so a user can boot an earlier kernel.
+# Arguments:
+#   $1 - Package name
+keeps_multiple_versions() {
+	[[ "$KEEP_MULTIPLE_VERSIONS" == true ]] || return 1
+	[[ "$1" =~ ^linux-image- || "$1" =~ ^linux-dtb- || "$1" =~ ^linux-headers- ]]
+}
+
+# Remove older versions of each name and architecture in a component, in
+# Debian version order. Keep the newest one, or the newest
+# KERNEL_VERSIONS_TO_KEEP for kernel, dtb and headers packages.
+# Arguments:
+#   $1 - Component name (e.g., "common", "jammy-utils")
+remove_older_versions() {
+	local component="$1"
+	local -A versions=()
+	local line name version arch key
+	while IFS= read -r line; do
+		line="${line#"${line%%[![:space:]]*}"}"
+		line="${line%"${line##*[![:space:]]}"}"
+		[[ -z "$line" ]] && continue
+		# name_version_arch: Debian names and versions have no underscore
+		arch="${line##*_}"
+		name="${line%%_*}"
+		version="${line#*_}"
+		version="${version%_*}"
+		[[ -z "$name" || -z "$version" || -z "$arch" ]] && continue
+		key="${name}|${arch}"
+		versions[$key]+="${version}"$'\n'
+	done < <(aptly repo show -with-packages -config="${CONFIG}" "$component" 2>/dev/null | tail -n +7)
+
+	local keep old
+	local -a to_remove=()
+	for key in "${!versions[@]}"; do
+		# One version: nothing to remove (most packages; saves a sort per package)
+		[[ "${versions[$key]}" == *$'\n'*$'\n'* ]] || continue
+		IFS='|' read -r name arch <<< "$key"
+		keep=1
+		keeps_multiple_versions "$name" && keep="$KERNEL_VERSIONS_TO_KEEP"
+		# Newest first, in Debian order; everything after the first $keep goes
+		while IFS= read -r old; do
+			[[ -z "$old" ]] && continue
+			echo "[-] REMOVE older: ${name}_${old}_${arch}"
+			log "Removing older ${name}_${old}_${arch} from $component (keep $keep)"
+			to_remove+=("${name}_${old}_${arch}")
+		done < <(printf '%s' "${versions[$key]}" | sort -u | sort_debian_versions | tail -n "+$((keep + 1))")
+	done
+
+	# Batches of 500 keep the command line short
+	local i
+	for ((i = 0; i < ${#to_remove[@]}; i += 500)); do
+		run_aptly repo remove -config="${CONFIG}" "${component}" "${to_remove[@]:i:500}"
+	done
+}
+
+# Sort versions from stdin, newest first, in Debian version order
+sort_debian_versions() {
+	local -a list=()
+	local v i j
+	mapfile -t list
+	# Insertion sort with dpkg: a component holds few versions of one package
+	for ((i = 1; i < ${#list[@]}; i++)); do
+		v="${list[i]}"
+		j=$((i - 1))
+		while ((j >= 0)) && dpkg --compare-versions "$v" gt "${list[j]}"; do
+			list[j + 1]="${list[j]}"
+			j=$((j - 1))
+		done
+		list[j + 1]="$v"
+	done
+	((${#list[@]})) && printf '%s\n' "${list[@]}"
+	return 0
+}
+
 # Arguments:
 #   $1 - Component name (e.g., "common", "jammy-utils")
 #   $2 - Subdirectory path (e.g., "", "/extra/jammy-utils")
@@ -115,7 +191,8 @@ adding_packages() {
 
 	# Get list of packages already in repo for deduplication check
 	# Use associative array for O(1) lookup performance
-	local -A repo_packages_map
+	# repo_versions: name|arch -> its versions, one per line
+	local -A repo_packages_map repo_versions
 	if [[ "$FORCE_ADD" != true ]]; then
 		log "Building package list from $component for deduplication check..."
 		# Read aptly output line by line and parse properly
@@ -141,80 +218,70 @@ adding_packages() {
 			version="${temp#*_}"
 			[[ -z "$name" || -z "$version" || -z "$arch" ]] && continue
 			repo_packages_map["${name}|${version}|${arch}"]=1
+			repo_versions["${name}|${arch}"]+="${version}"$'\n'
 		done < <(aptly repo show -with-packages -config="${CONFIG}" "$component" 2>/dev/null | tail -n +7)
 		log "Built lookup map with ${#repo_packages_map[@]} unique packages in $component"
 	fi
 
-	# Process each .deb file
+	# Process each .deb file. Collect the removals and additions: one aptly
+	# call per batch, not per file (each call opens the database).
+	local -a to_remove=() to_add=()
+	local -A pending_add=() # name|version|arch -> index in to_add
+	local add_n=0
 	for deb_file in "${package_dir}"/*.deb; do
-		# Get package info using dpkg-deb -f to get reliable format
-		# Single call to get all fields at once (faster than 3 separate calls)
-		local deb_info deb_name deb_version deb_arch
-		deb_info=$(dpkg-deb -f "$deb_file" Package Version Architecture 2>/dev/null)
-		deb_name=$(echo "$deb_info" | sed -n '1s/Package: //p')
-		deb_version=$(echo "$deb_info" | sed -n '2s/Version: //p')
-		deb_arch=$(echo "$deb_info" | sed -n '3s/Architecture: //p')
+		local deb_name="" deb_version="" deb_arch="" field value
+		while IFS=': ' read -r field value; do
+			case "$field" in
+				Package) deb_name="$value" ;;
+				Version) deb_version="$value" ;;
+				Architecture) deb_arch="$value" ;;
+			esac
+		done < <(dpkg-deb -f "$deb_file" Package Version Architecture 2>/dev/null)
 
 		# Create full identifier using pipe as separator (won't appear in package names)
 		local deb_key="${deb_name}|${deb_version}|${deb_arch}"
 		local deb_display="${deb_name}_${deb_version}_${deb_arch}"
 
-		log "Checking package: $deb_display"
+		# Skip if exact package (name+version+arch) already exists in repo (unless FORCE_ADD is true)
+		if [[ "$FORCE_ADD" != true && -n "${repo_packages_map[$deb_key]}" ]]; then
+			echo "[-] SKIP: $deb_display"
+			continue
+		fi
 
 		# If package with same name+arch but different version exists in repo, remove it first
 		# This prevents "file already exists and is different" errors during publish
-		# Skip removal for kernel, dtb, u-boot, headers, and libc packages if KEEP_MULTIPLE_VERSIONS is enabled
-		local skip_downgrade=false
-		if [[ "$FORCE_ADD" != true ]]; then
-			for existing_key in "${!repo_packages_map[@]}"; do
-				# existing_key format: name|version|arch
-				local existing_name existing_version existing_arch
-				IFS='|' read -r existing_name existing_version existing_arch <<< "$existing_key"
-				# Check if same name and arch but different version
-				if [[ "$existing_name" == "$deb_name" && "$existing_arch" == "$deb_arch" && "$existing_version" != "$deb_version" ]]; then
-					# Check if this package should keep multiple versions
-					local keep_multiple=false
-					if [[ "$KEEP_MULTIPLE_VERSIONS" == true ]]; then
-						# Keep multiple versions for critical boot/low-level packages
-						if [[ "$deb_name" =~ ^linux-image- ]] || \
-						   [[ "$deb_name" =~ ^linux-dtb- ]] || \
-						   [[ "$deb_name" =~ ^linux-headers- ]] || \
-						   [[ "$deb_name" =~ ^u-boot- ]] || \
-						   [[ "$deb_name" =~ ^libc6 ]] || \
-						   [[ "$deb_name" =~ ^libc-dev ]]; then
-							keep_multiple=true
-							log "Keeping multiple versions for ${existing_name}_${existing_version}_${existing_arch}"
-						fi
+		# Kernel, dtb and headers keep several versions (remove_older_versions trims them)
+		local skip_downgrade=false existing_version
+		if [[ "$FORCE_ADD" != true ]] && ! keeps_multiple_versions "$deb_name"; then
+			local kept=""
+			while IFS= read -r existing_version; do
+				[[ -z "$existing_version" ]] && continue
+				# Only replace when the incoming .deb is strictly newer. Removing an
+				# existing NEWER version to add an older one would silently downgrade
+				# the published repo (apt clients would see a downgrade); guard against it.
+				if dpkg --compare-versions "$deb_version" gt "$existing_version"; then
+					log "Removing old version ${deb_name}_${existing_version}_${deb_arch} before adding newer ${deb_version}"
+					local old_key="${deb_name}|${existing_version}|${deb_arch}"
+					if [[ -n "${pending_add[$old_key]}" ]]; then
+						# Not in aptly yet: an earlier file of this batch
+						unset "to_add[${pending_add[$old_key]}]"
+						unset "pending_add[$old_key]"
+					else
+						to_remove+=("${deb_name}_${existing_version}_${deb_arch}")
 					fi
-
-					if [[ "$keep_multiple" == false ]]; then
-						# Only replace when the incoming .deb is strictly newer. Removing an
-						# existing NEWER version to add an older one would silently downgrade
-						# the published repo (apt clients would see a downgrade); guard against it.
-						if dpkg --compare-versions "$deb_version" gt "$existing_version"; then
-							log "Removing old version ${existing_name}_${existing_version}_${existing_arch} before adding newer ${deb_version}"
-							run_aptly repo remove -config="${CONFIG}" "${component}" "${existing_name}_${existing_version}_${existing_arch}"
-							# Remove from map so we don't try to remove it again
-							unset "repo_packages_map[$existing_key]"
-						else
-							log "Skipping downgrade: repo already has newer ${existing_name}_${existing_version}_${existing_arch} (incoming ${deb_version})"
-							skip_downgrade=true
-						fi
-					fi
+					unset "repo_packages_map[$old_key]"
+				else
+					log "Skipping downgrade: repo already has newer ${deb_name}_${existing_version}_${deb_arch} (incoming ${deb_version})"
+					skip_downgrade=true
+					kept+="${existing_version}"$'\n'
 				fi
-			done
+			done <<< "${repo_versions["${deb_name}|${deb_arch}"]}"
+			repo_versions["${deb_name}|${deb_arch}"]="$kept"
 		fi
 
 		# Do not publish a downgrade: repo holds a newer version of this package
 		if [[ "$skip_downgrade" == true ]]; then
 			echo "[-] SKIP (downgrade): $deb_display"
-			continue
-		fi
-
-		# Skip if exact package (name+version+arch) already exists in repo (unless FORCE_ADD is true)
-		if [[ "$FORCE_ADD" != true && -n "${repo_packages_map[$deb_key]}" ]]; then
-			echo "[-] SKIP: $deb_display"
-			log "SKIP: $deb_display already in $component"
 			continue
 		fi
 
@@ -237,18 +304,37 @@ adding_packages() {
 			done < userpatches/last-known-good-kernel-pkg.map
 		fi
 
-		# Determine whether to remove source files after adding to repo
-		# KEEP_SOURCES mode preserves source packages
-		# DRY_RUN mode also preserves sources (and skips all repo modifications)
-		local remove_flag="-remove-files"
-		if [[ "$KEEP_SOURCES" == true ]] || [[ "$DRY_RUN" == true ]]; then
-			remove_flag=""
-		fi
-
-		# Add package to repository
-		log "Adding $deb_name to $component"
-		run_aptly repo add $remove_flag -force-replace -config="${CONFIG}" "${component}" "${deb_file}"
+		echo "[+] ADD: $deb_display"
+		pending_add["$deb_key"]=$add_n
+		to_add[add_n++]="$deb_file"
+		# Record it: a newer version later in this batch must replace it, and
+		# an older one must be skipped as a downgrade.
+		repo_packages_map["$deb_key"]=1
+		repo_versions["${deb_name}|${deb_arch}"]+="${deb_version}"$'\n'
 	done
+
+	# Determine whether to remove source files after adding to repo
+	# KEEP_SOURCES mode preserves source packages
+	# DRY_RUN mode also preserves sources (and skips all repo modifications)
+	local remove_flag="-remove-files"
+	if [[ "$KEEP_SOURCES" == true ]] || [[ "$DRY_RUN" == true ]]; then
+		remove_flag=""
+	fi
+
+	# Batches of 500 keep the command line short
+	local i
+	to_add=("${to_add[@]}")
+	for ((i = 0; i < ${#to_remove[@]}; i += 500)); do
+		run_aptly repo remove -config="${CONFIG}" "${component}" "${to_remove[@]:i:500}"
+	done
+	log "Adding ${#to_add[@]} packages to $component"
+	for ((i = 0; i < ${#to_add[@]}; i += 500)); do
+		run_aptly repo add $remove_flag -force-replace -config="${CONFIG}" "${component}" "${to_add[@]:i:500}"
+	done
+
+	# Keep only the newest version of each package (also removes older
+	# versions that earlier runs left in the repository).
+	remove_older_versions "$component"
 }
 
 
@@ -258,13 +344,52 @@ adding_packages() {
 #   $2 - Input folder containing packages
 #   $3 - Output folder for published repository
 #   $4 - GPG password for signing
+#   $5 - Support status from config/distributions/<release>/support
 process_release() {
 	local release="$1"
 	local input_folder="$2"
 	local output_folder="$3"
 	local gpg_password="$4"
+	local support="${5:-}"
 
 	log "Processing release: $release"
+
+	# An end-of-support (eos) release is published again, but gets no new packages:
+	# main comes from its own snapshot, utils and desktop keep their snapshots.
+	local main_snapshot="${COMMON_SNAPSHOT:?}"
+	# Not "snapshot show": it fails when the source snapshot is dropped.
+	local main_frozen="" snapshot_list
+	if ! snapshot_list=$(aptly snapshot list -config="${CONFIG}" -raw); then
+		log "ERROR: cannot list snapshots"
+		return 1
+	fi
+	awk '{print $(NF)}' <<< "$snapshot_list" | grep -qx "${release}-main" && main_frozen=1
+	if [[ "$support" == eos ]]; then
+		main_snapshot="${release}-main"
+		if [[ -z "$main_frozen" ]]; then
+			# First run as eos: keep the main that the release publishes now.
+			local published published_main
+			if ! published=$(aptly publish list -config="${CONFIG}" -raw); then
+				log "ERROR: cannot list published releases"
+				return 1
+			fi
+			if ! awk '{print $NF}' <<< "$published" | grep -qx "${release}"; then
+				log "Release $release is eos and not published: skipping"
+				return 0
+			fi
+			if ! published_main=$(aptly publish show -config="${CONFIG}" "${release}"); then
+				log "ERROR: cannot show the publish of $release"
+				return 1
+			fi
+			published_main=$(awk '$1 == "main:" {print $2}' <<< "$published_main")
+			if [[ -z "$published_main" ]]; then
+				log "ERROR: published $release has no main component"
+				return 1
+			fi
+			log "Freezing main of $release from ${published_main}"
+			run_aptly -config="${CONFIG}" snapshot merge "$main_snapshot" "$published_main"
+		fi
+	fi
 
 	# Create release-specific repositories if they don't exist
 	if [[ -z $(aptly repo list -config="${CONFIG}" -raw | awk '{print $(NF)}' | grep "${release}-utils") ]]; then
@@ -280,8 +405,10 @@ process_release() {
 	run_aptly db cleanup -config="${CONFIG}"
 
 	# Add packages ONLY from release-specific extra folders
-	adding_packages "${release}-utils" "/extra/${release}-utils" "release utils" "$input_folder"
-	adding_packages "${release}-desktop" "/extra/${release}-desktop" "release desktop" "$input_folder"
+	if [[ "$support" != eos ]]; then
+		adding_packages "${release}-utils" "/extra/${release}-utils" "release utils" "$input_folder"
+		adding_packages "${release}-desktop" "/extra/${release}-desktop" "release desktop" "$input_folder"
+	fi
 
 	# Run db cleanup again after adding packages to remove any old package files
 	# This is critical after removing old versions of packages to prevent
@@ -323,15 +450,29 @@ process_release() {
 		run_aptly publish drop -config="${CONFIG}" "${release}"
 	fi
 
+	# Supported again: drop the frozen main, so a later eos run freezes the main of that time.
+	if [[ "$support" != eos && -n "$main_frozen" ]]; then
+		log "Dropping frozen main of $release"
+		run_aptly -config="${CONFIG}" snapshot drop "${release}-main"
+	fi
+
 	# Always drop and recreate snapshots for fresh publish
 	# This ensures that even empty repos are properly published
-	if [[ -n $(aptly snapshot list -config="${CONFIG}" -raw | awk '{print $(NF)}' | grep "${release}-utils") ]]; then
+	# An eos release keeps its snapshots: they are created below only when missing.
+	local utils_snapshot_exists="" desktop_snapshot_exists=""
+	local snapshots
+	snapshots=$(aptly snapshot list -config="${CONFIG}" -raw | awk '{print $(NF)}')
+	grep -qx "${release}-utils" <<< "$snapshots" && utils_snapshot_exists=1
+	grep -qx "${release}-desktop" <<< "$snapshots" && desktop_snapshot_exists=1
+	if [[ "$support" != eos && -n "$utils_snapshot_exists" ]]; then
 		log "Dropping existing ${release}-utils snapshot"
 		run_aptly -config="${CONFIG}" snapshot drop "${release}-utils"
+		utils_snapshot_exists=""
 	fi
-	if [[ -n $(aptly snapshot list -config="${CONFIG}" -raw | awk '{print $(NF)}' | grep "${release}-desktop") ]]; then
+	if [[ "$support" != eos && -n "$desktop_snapshot_exists" ]]; then
 		log "Dropping existing ${release}-desktop snapshot"
 		run_aptly -config="${CONFIG}" snapshot drop "${release}-desktop"
+		desktop_snapshot_exists=""
 	fi
 
 	# Create snapshots for all repos (even empty ones) to ensure they're included in publish
@@ -340,17 +481,21 @@ process_release() {
 
 	# Add common/main component
 	components_to_publish=("main")
-	snapshots_to_publish=("${COMMON_SNAPSHOT:?}")
+	snapshots_to_publish=("${main_snapshot}")
 
 	# Always create utils snapshot and include in publish (even if empty)
-	log "Creating ${release}-utils snapshot (packages: $utils_count)"
-	run_aptly -config="${CONFIG}" snapshot create "${release}-utils" from repo "${release}-utils"
+	if [[ -z "$utils_snapshot_exists" ]]; then
+		log "Creating ${release}-utils snapshot (packages: $utils_count)"
+		run_aptly -config="${CONFIG}" snapshot create "${release}-utils" from repo "${release}-utils"
+	fi
 	components_to_publish+=("${release}-utils")
 	snapshots_to_publish+=("${release}-utils")
 
 	# Always create desktop snapshot and include in publish (even if empty)
-	log "Creating ${release}-desktop snapshot (packages: $desktop_count)"
-	run_aptly -config="${CONFIG}" snapshot create "${release}-desktop" from repo "${release}-desktop"
+	if [[ -z "$desktop_snapshot_exists" ]]; then
+		log "Creating ${release}-desktop snapshot (packages: $desktop_count)"
+		run_aptly -config="${CONFIG}" snapshot create "${release}-desktop" from repo "${release}-desktop"
+	fi
 	components_to_publish+=("${release}-desktop")
 	snapshots_to_publish+=("${release}-desktop")
 
@@ -372,9 +517,11 @@ process_release() {
 		return 0
 	fi
 
+	# Acquire-By-Hash: clients fetch indexes by hash, so caches cannot serve stale ones
 	run_aptly publish \
 		-skip-signing \
 		-skip-contents \
+		-acquire-by-hash \
 		-architectures="armhf,arm64,amd64,riscv64,i386,loong64,all" \
 		-passphrase="${gpg_password}" \
 		-origin="Armbian" \
@@ -484,29 +631,30 @@ publishing() {
 	log "Creating common snapshot ${COMMON_SNAPSHOT}"
 	run_aptly -config="${CONFIG}" snapshot create "${COMMON_SNAPSHOT}" from repo "common"
 
-	# Get all distributions
-	local distributions=($(grep -rw config/distributions/*/support -ve '' | cut -d"/" -f3))
+	# All releases with a support status. An eos release is published with its frozen packages.
+	local distributions=($(grep -l . config/distributions/*/support | cut -d"/" -f3))
 
 	# Process releases sequentially
 	log "Processing ${#distributions[@]} releases sequentially"
 	for release in "${distributions[@]}"; do
 		# Stop before finalization: a failed release (e.g. signing) must not end in a
 		# written public/control and a successful exit.
-		if ! process_release "$release" "$1" "$2" "$4"; then
+		if ! process_release "$release" "$1" "$2" "$4" "$(< "config/distributions/${release}/support")"; then
 			log "ERROR: processing release $release failed, aborting"
 			exit 1
 		fi
 	done
 
 	# Drop common snapshots from earlier runs (including the old fixed-name "common")
-	# now that every supported release publishes ${COMMON_SNAPSHOT}. Not fatal: a
-	# snapshot still referenced by some publish is kept and retried next run.
+	# now that every supported release publishes ${COMMON_SNAPSHOT}. -force: a frozen
+	# eos main is made from one of them; aptly still refuses a published snapshot.
+	# Not fatal: a snapshot still referenced by some publish is kept and retried next run.
 	local old_snapshot
 	for old_snapshot in $(aptly snapshot list -config="${CONFIG}" -raw | awk '{print $(NF)}' | grep -E '^common(-[0-9]+-[0-9]+)?$'); do
 		[[ "$old_snapshot" == "$COMMON_SNAPSHOT" ]] && continue
 		if [[ "$DRY_RUN" == true ]]; then
 			log "[DRY-RUN] Would drop old common snapshot ${old_snapshot}"
-		elif aptly -config="${CONFIG}" snapshot drop "$old_snapshot" > /dev/null 2>&1; then
+		elif aptly -config="${CONFIG}" snapshot drop -force "$old_snapshot" > /dev/null 2>&1; then
 			log "Dropped old common snapshot ${old_snapshot}"
 		else
 			log "WARNING: could not drop old common snapshot ${old_snapshot} (still published?)"
@@ -778,7 +926,7 @@ Usage: $0 [ -short | --long ]
 -i --input [input folder]     input folder with packages
 -o --output [output folder]   output folder for repository
 -p --password [GPG password]  GPG password for signing
--r --repository [jammy,sid,bullseye,...]  comma-separated list of releases
+-r --repository [noble,sid,trixie,...]  comma-separated list of releases
 -l --list [\"Name (% linux*)|armbian-config\"]  list of packages
 -c --command                  command to execute
 
@@ -797,14 +945,15 @@ Usage: $0 [ -short | --long ]
                              (by default, skips packages that are already in the repo)
 -P --force-publish           force publishing even when there are no packages to add
                              (by default, skips publishing empty releases)
--m --multiple-versions       keep multiple versions of critical packages (kernel, dtb, u-boot, headers, libc)
+-m --multiple-versions       keep multiple versions of kernel, dtb and headers packages
                              (enabled by default)
+-K --kernels N               how many kernel, dtb and headers versions to keep (default 10)
 	"
     exit 2
 }
 
-SHORT=i:,l:,o:,c:,p:,r:,h,d,k,F,P,m
-LONG=input:,list:,output:,command:,password:,releases:,help,dry-run,keep-sources,force-add,force-publish,multiple-versions
+SHORT=i:,l:,o:,c:,p:,r:,h,d,k,F,P,m,K:
+LONG=input:,list:,output:,command:,password:,releases:,help,dry-run,keep-sources,force-add,force-publish,multiple-versions,kernels:
 if ! OPTS=$(getopt -a -n repo --options $SHORT --longoptions $LONG -- "$@"); then
 	help
 	exit 1
@@ -859,6 +1008,10 @@ do
       KEEP_MULTIPLE_VERSIONS=true
       shift
       ;;
+    -K | --kernels )
+      KERNEL_VERSIONS_TO_KEEP="$2"
+      shift 2
+      ;;
     -d | --dry-run )
       DRY_RUN=true
       # Dry-run implies keep-sources
@@ -879,6 +1032,12 @@ do
   esac
 done
 
+# 0 or a non-number would remove every kernel version
+if [[ ! "$KERNEL_VERSIONS_TO_KEEP" =~ ^[1-9][0-9]{0,3}$ ]]; then
+	echo "Error: --kernels or KERNEL_VERSIONS_TO_KEEP needs a number from 1 to 9999 (got '${KERNEL_VERSIONS_TO_KEEP}')" >&2
+	exit 1
+fi
+
 # redefine output folder in Aptly
 TempDir="$(mktemp -d || exit 1)"
 sed 's|"rootDir": ".*"|"rootDir": "'"$output"'"|g' tools/repository/aptly.conf > "${TempDir}"/aptly.conf
@@ -892,6 +1051,7 @@ echo "  KEEP-SOURCES:       $([ "$KEEP_SOURCES" == true ] && echo 'ENABLED' || e
 echo "  FORCE-ADD:          $([ "$FORCE_ADD" == true ] && echo 'ENABLED' || echo 'disabled')"
 echo "  FORCE-PUBLISH:      $([ "$FORCE_PUBLISH" == true ] && echo 'ENABLED' || echo 'disabled')"
 echo "  KEEP-MULTI-VERSION: $([ "$KEEP_MULTIPLE_VERSIONS" == true ] && echo 'ENABLED' || echo 'disabled')"
+echo "  KERNELS-TO-KEEP:    ${KERNEL_VERSIONS_TO_KEEP}"
 echo "=========================================="
 
 log "Configuration: DRY_RUN=$DRY_RUN, KEEP_SOURCES=$KEEP_SOURCES, FORCE_ADD=$FORCE_ADD, FORCE_PUBLISH=$FORCE_PUBLISH, KEEP_MULTIPLE_VERSIONS=$KEEP_MULTIPLE_VERSIONS"
@@ -920,7 +1080,7 @@ fi
 if [[ "$KEEP_MULTIPLE_VERSIONS" == true ]]; then
     echo "=========================================="
     echo "KEEP-MULTIPLE-VERSIONS MODE ENABLED"
-    echo "Multiple versions of kernel, dtb, u-boot, headers, and libc packages will be preserved"
+    echo "Kernel, dtb and headers packages keep the newest ${KERNEL_VERSIONS_TO_KEEP} versions"
     echo "Note: armbian-bsp packages will still use single version (old versions removed)"
     echo "=========================================="
 fi

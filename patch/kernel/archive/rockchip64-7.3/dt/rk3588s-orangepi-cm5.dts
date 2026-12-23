@@ -192,6 +192,33 @@
 	};
 };
 
+/* CAM1, enabled through dtbo */
+&i2c4 {
+	pinctrl-0 = <&i2c4m3_xfer>;
+	pinctrl-names = "default";
+	status = "disabled";
+};
+
+/* CAM2: 2 lanes from CAM1, no detections, requires CSI driver for port then compile */
+&i2c3 {
+	pinctrl-0 = <&i2c3m2_xfer>;
+	pinctrl-names = "default";
+	status = "disabled";
+};
+
+/* CAM3 and CAM4 requires DCPHY split, not supported so far. */
+&i2c5 {
+	pinctrl-0 = <&i2c5m2_xfer>;
+	pinctrl-names = "default";
+	status = "disabled";
+};
+
+&i2c6 {
+	pinctrl-0 = <&i2c6m3_xfer>;
+	pinctrl-names = "default";
+	status = "disabled";
+};
+
 &i2s5_8ch {
 	status = "okay";
 };
@@ -204,7 +231,7 @@
 		pinctrl-0 = <&rgmii_phy_pin>;
 		reset-assert-us = <20000>;
 		reset-deassert-us = <100000>;
-		reset-gpios = <&gpio3 RK_PB2 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&gpio1 RK_PC1 GPIO_ACTIVE_LOW>;
 	};
 };
 
@@ -238,7 +265,7 @@
 
 	ethernet {
 		rgmii_phy_pin: rgmii-phy-pin {
-			rockchip,pins = <3 RK_PB2 RK_FUNC_GPIO &pcfg_pull_none>;
+			rockchip,pins = <1 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 	};
 
@@ -283,8 +310,15 @@
 };
 
 &pwm13 {
+	pinctrl-0 = <&pwm13m1_pins>;
+	pinctrl-names = "default";
 	status = "okay";
 };
+
+&saradc {
+	vref-supply = <&avcc_1v8_s0>;
+	status = "okay";
+	};
 
 &sdmmc {
 	bus-width = <4>;
@@ -341,7 +375,9 @@
 };
 
 &usb_host0_xhci {
-	dr_mode = "host";
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "host";
 	status = "okay";
 };
 

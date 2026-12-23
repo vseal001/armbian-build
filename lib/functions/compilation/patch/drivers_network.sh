@@ -44,132 +44,58 @@ driver_wifi_injection() {
 	fi
 }
 
-driver_rtl8189ES() {
+# Fetch https://github.com/armbian/drivers. It has one folder for each driver. All drivers use the same commit.
+# Sets armbian_drivers_dir. The caller declares that variable.
+function kernel_drivers_fetch_armbian_drivers() {
+	# Attach to specific commit (is branch:main)
+	local armbian_drivers_ver='commit:3e78160447f1a3bd000d8381200ba6442f845b90' # Commit date: Dec 21st 2026 (please update when updating commit ref)
 
-	# Wireless drivers for Realtek 8189ES chipsets
+	fetch_from_repo "$GITHUB_SOURCE/armbian/drivers" "armbian-drivers" "${armbian_drivers_ver}" "yes" # https://github.com/armbian/drivers
+	armbian_drivers_dir="${SRC}/cache/sources/armbian-drivers/${armbian_drivers_ver#*:}"
+}
+
+driver_rtl8189ES_rtl8189FS_rtl8192EU() {
+
+	# Wireless drivers for Realtek 8189ES, 8189FS and 8192EU chipsets
 
 	if linux-version compare "${version}" ge 3.14; then
 
-		# Attach to specific commit (was "branch:master")
-		local rtl8189esver='commit:2fef6c6736ade86a6d2f3d43e487ecad9c2b0e5b' # Commit date: Sep 13th 2026 (please update when updating commit ref)
+		display_alert "Adding" "Wireless drivers for Realtek 8189ES, 8189FS and 8192EU chipsets" "info"
 
-		display_alert "Adding" "Wireless drivers for Realtek 8189ES chipsets ${rtl8189esver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/EvilOlaf/rtl8189ES_linux" "rtl8189es" "${rtl8189esver}" "yes" # https://github.com/EvilOlaf/rtl8189ES_linux
+		local armbian_drivers_dir
+		kernel_drivers_fetch_armbian_drivers
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8189es"
-		mkdir -p "$kerneldir/drivers/net/wireless/rtl8189es/"
-		cp -R "${SRC}/cache/sources/rtl8189es/${rtl8189esver#*:}"/{core,hal,include,os_dep,platform} \
-			"$kerneldir/drivers/net/wireless/rtl8189es"
 
-		# Makefile
-		cp "${SRC}/cache/sources/rtl8189es/${rtl8189esver#*:}/Makefile" \
-			"$kerneldir/drivers/net/wireless/rtl8189es/Makefile"
+		local chipset
+		for chipset in rtl8189es rtl8189fs rtl8192eu; do
+			kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/${chipset}"
+			mkdir -p "$kerneldir/drivers/net/wireless/${chipset}/"
+			cp -R "${armbian_drivers_dir}/${chipset}"/{core,hal,include,os_dep,platform,Makefile,Kconfig} \
+				"$kerneldir/drivers/net/wireless/${chipset}"
 
-		# Kconfig
-		sed -i 's/---help---/help/g' "${SRC}/cache/sources/rtl8189es/${rtl8189esver#*:}/Kconfig"
-		cp "${SRC}/cache/sources/rtl8189es/${rtl8189esver#*:}/Kconfig" \
-			"$kerneldir/drivers/net/wireless/rtl8189es/Kconfig"
+			# Kconfig
+			sed -i 's/---help---/help/g' "$kerneldir/drivers/net/wireless/${chipset}/Kconfig"
 
-		# Add to section Makefile
-		echo "obj-\$(CONFIG_RTL8189ES) += rtl8189es/" >> "$kerneldir/drivers/net/wireless/Makefile"
-		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/rtl8189es\/Kconfig"' \
-			"$kerneldir/drivers/net/wireless/Kconfig"
+			# Add to section Makefile. The Kconfig symbol is the folder name in upper case.
+			echo "obj-\$(CONFIG_${chipset^^}) += ${chipset}/" >> "$kerneldir/drivers/net/wireless/Makefile"
+			sed -i "/source \"drivers\/net\/wireless\/ti\/Kconfig\"/a source \"drivers\/net\/wireless\/${chipset}\/Kconfig\"" \
+				"$kerneldir/drivers/net/wireless/Kconfig"
 
-		# Disable debug
-		sed -i "s/^CONFIG_RTW_DEBUG.*/CONFIG_RTW_DEBUG = n/" \
-			"$kerneldir/drivers/net/wireless/rtl8189es/Makefile"
+			# Disable debug
+			sed -i "s/^CONFIG_RTW_DEBUG.*/CONFIG_RTW_DEBUG = n/" \
+				"$kerneldir/drivers/net/wireless/${chipset}/Makefile"
+		done
 
 		# cfg80211 set_monitor_channel gained a net_device arg (6.13 mainline; backported to 6.12.101)
 		process_patch_file "${SRC}/patch/misc/wireless-rtl8189es-set-monitor-channel-6.12.101.patch" "applying"
-		display_alert "Done adding" "Wireless drivers for Realtek 8189ES chipsets ${rtl8189esver}" "info"
-	else
-		display_alert "Skipping" "Wireless drivers for Realtek 8189ES chipsets" "info"
-	fi
-}
-
-driver_rtl8189FS() {
-
-	# Wireless drivers for Realtek 8189FS chipsets
-
-	if linux-version compare "${version}" ge 3.14; then
-
-		# Attach to specific commit (was "branch:rtl8189fs")
-		local rtl8189fsver='commit:185ab67f7b5b9571cca7bb82f777f3d9ffce8883' # Commit date: Sep 13th 2026 (please update when updating commit ref)
-
-		display_alert "Adding" "Wireless drivers for Realtek 8189FS chipsets ${rtl8189fsver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/EvilOlaf/rtl8189ES_linux" "rtl8189fs" "${rtl8189fsver}" "yes" # https://github.com/jwrdegoede/rtl8189ES_linux
-		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8189fs"
-		mkdir -p "$kerneldir/drivers/net/wireless/rtl8189fs/"
-		cp -R "${SRC}/cache/sources/rtl8189fs/${rtl8189fsver#*:}"/{core,hal,include,os_dep,platform} \
-			"$kerneldir/drivers/net/wireless/rtl8189fs"
-
-		# Makefile
-		cp "${SRC}/cache/sources/rtl8189fs/${rtl8189fsver#*:}/Makefile" \
-			"$kerneldir/drivers/net/wireless/rtl8189fs/Makefile"
-
-		# Kconfig
-		sed -i 's/---help---/help/g' "${SRC}/cache/sources/rtl8189fs/${rtl8189fsver#*:}/Kconfig"
-		cp "${SRC}/cache/sources/rtl8189fs/${rtl8189fsver#*:}/Kconfig" \
-			"$kerneldir/drivers/net/wireless/rtl8189fs/Kconfig"
-
-		# Add to section Makefile
-		echo "obj-\$(CONFIG_RTL8189FS) += rtl8189fs/" >> "$kerneldir/drivers/net/wireless/Makefile"
-		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/rtl8189fs\/Kconfig"' \
-			"$kerneldir/drivers/net/wireless/Kconfig"
-
-		# Disable debug
-		sed -i "s/^CONFIG_RTW_DEBUG.*/CONFIG_RTW_DEBUG = n/" \
-			"$kerneldir/drivers/net/wireless/rtl8189fs/Makefile"
-
-		# cfg80211 set_monitor_channel gained a net_device arg (6.13 mainline; backported to 6.12.101)
 		process_patch_file "${SRC}/patch/misc/wireless-rtl8189fs-set-monitor-channel-6.12.101.patch" "applying"
-		display_alert "Done adding" "Wireless drivers for Realtek 8189FS chipsets ${rtl8189fsver}" "info"
-	else
-		display_alert "Skipping" "Wireless drivers for Realtek 8189FS chipsets" "info"
-	fi
-}
-
-driver_rtl8192EU() {
-
-	# Wireless drivers for Realtek 8192EU chipsets
-
-	if linux-version compare "${version}" ge 3.14; then
-
-		# Attach to specific commit (was "branch:realtek-4.4.x")
-		local rtl8192euver='commit:e84384b5c7b2931a10c50f50c8426da4e24e1934' # Commit date: Sep 14th 2026 (please update when updating commit ref)
-
-		display_alert "Adding" "Wireless drivers for Realtek 8192EU chipsets ${rtl8192euver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/EvilOlaf/rtl8192eu-linux-driver" "rtl8192eu" "${rtl8192euver}" "yes" # https://github.com/EvilOlaf/rtl8192eu-linux-driver
-		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8192eu"
-		mkdir -p "$kerneldir/drivers/net/wireless/rtl8192eu/"
-		cp -R "${SRC}/cache/sources/rtl8192eu/${rtl8192euver#*:}"/{core,hal,include,os_dep,platform} \
-			"$kerneldir/drivers/net/wireless/rtl8192eu"
-
-		# Makefile
-		cp "${SRC}/cache/sources/rtl8192eu/${rtl8192euver#*:}/Makefile" \
-			"$kerneldir/drivers/net/wireless/rtl8192eu/Makefile"
-
-		# Kconfig
-		sed -i 's/---help---/help/g' "${SRC}/cache/sources/rtl8192eu/${rtl8192euver#*:}/Kconfig"
-		cp "${SRC}/cache/sources/rtl8192eu/${rtl8192euver#*:}/Kconfig" \
-			"$kerneldir/drivers/net/wireless/rtl8192eu/Kconfig"
-
-		# Add to section Makefile
-		echo "obj-\$(CONFIG_RTL8192EU) += rtl8192eu/" >> "$kerneldir/drivers/net/wireless/Makefile"
-		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/rtl8192eu\/Kconfig"' \
-			"$kerneldir/drivers/net/wireless/Kconfig"
 
 		# fix compilation for kernels >= 6.6.157
 		process_patch_file "${SRC}/patch/misc/wireless-rtl8192eu-Fix-6.6.157.patch" "applying"
 
-		display_alert "Done adding" "Wireless drivers for Realtek 8192EU chipsets ${rtl8192euver}" "info"
+		display_alert "Done adding" "Wireless drivers for Realtek 8189ES, 8189FS and 8192EU chipsets" "info"
 	else
-		display_alert "Skipping" "Wireless drivers for Realtek 8192EU chipsets" "info"
+		display_alert "Skipping" "Wireless drivers for Realtek 8189ES, 8189FS and 8192EU chipsets" "info"
 	fi
 }
 
@@ -196,7 +122,7 @@ driver_rtl8811_rtl8812_rtl8814_rtl8821() {
 		if [[ "${LINUXFAMILY}/${BRANCH}" == "odroidxu4/current" ]]; then
 			display_alert "Skipping" "Removing rtl8812au files from odroidxu4 kernel" "info"
 		else
-			rm -rf "$kerneldir/drivers/net/wireless/rtl8812au"
+			kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl8812au"
 		fi
 
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl8812au/"
@@ -293,7 +219,7 @@ driver_xradio_xr819() {
 
 		fetch_from_repo "$GITHUB_SOURCE/fifteenhex/xradio" "xradio" "${xradio_xr819_ver}" "yes"
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/xradio"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/xradio"
 		mkdir -p "$kerneldir/drivers/net/wireless/xradio/"
 		cp "${SRC}"/cache/sources/xradio/${xradio_xr819_ver#*:}/*.{h,c} \
 			"$kerneldir/drivers/net/wireless/xradio/"
@@ -332,7 +258,7 @@ driver_rtl8811CU_rtl8821C() {
 
 		fetch_from_repo "$GITHUB_SOURCE/morrownr/8821cu-20210916" "rtl8811cu" "${rtl8811cuver}" "yes" # https://github.com/morrownr/8821cu-20210916
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8811cu"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl8811cu"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl8811cu/"
 		cp -R "${SRC}/cache/sources/rtl8811cu/${rtl8811cuver#*:}"/{core,hal,include,os_dep,platform,*.mk} \
 			"$kerneldir/drivers/net/wireless/rtl8811cu"
@@ -385,7 +311,7 @@ driver_rtl88x2bu() {
 
 		fetch_from_repo "$GITHUB_SOURCE/morrownr/88x2bu-20210702" "rtl88x2bu" "${rtl88x2buver}" "yes" # https://github.com/morrownr/88x2bu-20210702
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl88x2bu"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl88x2bu"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl88x2bu/"
 		cp -R "${SRC}/cache/sources/rtl88x2bu/${rtl88x2buver#*:}"/{core,hal,include,os_dep,platform,halmac.mk,rtl8822b.mk} \
 			"$kerneldir/drivers/net/wireless/rtl88x2bu"
@@ -429,7 +355,12 @@ driver_rtw88() {
 		display_alert "Adding" "Upstream wireless RTW88 drivers" "info"
 		if [[ -f "${SRC}/patch/misc/rtw88/${version}/001-drivers-net-wireless-realtek-rtw88-upstream-wireless.patch" ]]; then
 			process_patch_file "${SRC}/patch/misc/rtw88/${version}/001-drivers-net-wireless-realtek-rtw88-upstream-wireless.patch" "applying"
-			process_patch_file "${SRC}/patch/misc/rtw88/hack/003-rtw88-decrease-the-log-level-of-tx-report.patch" "applying"
+		fi
+
+		process_patch_file "${SRC}/patch/misc/rtw88/hack/003-rtw88-decrease-the-log-level-of-tx-report.patch" "applying"
+
+		if linux-version compare "${version}" ge 6.18 && linux-version compare "${version}" lt 7.4; then
+			process_patch_file "${SRC}/patch/misc/rtw88/hack/006-rtw88-sdio-ack-hisr-before-processing.patch" "applying"
 		fi
 		display_alert "Added" "Upstream wireless RTW88 drivers" "info"
 	fi
@@ -443,30 +374,28 @@ driver_rtl8852bs() {
 	# Wireless driver for Realtek 8852BS SDIO Wireless driver used in BananaPi F3 and Armsom Sige5
 	if linux-version compare "${version}" ge 6.1 && [[ "${LINUXFAMILY}" == spacemit || "${LINUXFAMILY}" == rk35xx || "${LINUXFAMILY}" == rockchip64 ]]; then
 
-		# Attach to specific commit
-		local rtl8852bs_ver='commit:643a4990752ad4761c2ad216901257adfd4fd8db' # Commit date: Sep 10, 2026 (please update when updating commit ref)
+		display_alert "Adding" "Wireless drivers for Realtek 8852BS SDIO chipset" "info"
 
-		display_alert "Adding" "Wireless drivers for Realtek 8852BS SDIO chipset ${rtl8852bs_ver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/armbian/wifi-rtl8852bs" "rtl8852bs" "${rtl8852bs_ver}" "yes" # https://github.com/armbian/wifi-rtl8852bs
+		local armbian_drivers_dir
+		kernel_drivers_fetch_armbian_drivers
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/realtek/rtl8852bs"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/realtek/rtl8852bs"
 		mkdir -p "$kerneldir/drivers/net/wireless/realtek/rtl8852bs/"
 
 		# Copy folders into kernel-work-dir
-		cp -R "${SRC}/cache/sources/rtl8852bs/${rtl8852bs_ver#*:}"/{core,include,os_dep,phl,platform} \
+		cp -R "${armbian_drivers_dir}/rtl8852bs"/{core,include,os_dep,phl,platform} \
 			"$kerneldir/drivers/net/wireless/realtek/rtl8852bs"
 
 		# Copy Kconfig into kernel-work-dir
-		cp "${SRC}/cache/sources/rtl8852bs/${rtl8852bs_ver#*:}"/Kconfig \
+		cp "${armbian_drivers_dir}/rtl8852bs"/Kconfig \
 			"$kerneldir/drivers/net/wireless/realtek/rtl8852bs/Kconfig"
 
 		# Copy Makefile into kernel-work-dir
-		cp "${SRC}/cache/sources/rtl8852bs/${rtl8852bs_ver#*:}"/Makefile \
+		cp "${armbian_drivers_dir}/rtl8852bs"/Makefile \
 			"$kerneldir/drivers/net/wireless/realtek/rtl8852bs/Makefile"
 
 		# Copy common.mk into kernel-work-dir
-		cp "${SRC}/cache/sources/rtl8852bs/${rtl8852bs_ver#*:}"/common.mk \
+		cp "${armbian_drivers_dir}/rtl8852bs"/common.mk \
 			"$kerneldir/drivers/net/wireless/realtek/rtl8852bs/common.mk"
 
 		# Disable debug
@@ -489,7 +418,7 @@ driver_rtl8852bs() {
 				sed -i "s/CONFIG_PLATFORM_SPACEMIT = n/CONFIG_PLATFORM_SPACEMIT = y/g" "$kerneldir/drivers/net/wireless/realtek/rtl8852bs/Makefile"
 				;;
 		esac
-		display_alert "Done adding" "Wireless drivers for Realtek 8852BS SDIO chipset ${rtl8852bs_ver}" "info"
+		display_alert "Done adding" "Wireless drivers for Realtek 8852BS SDIO chipset" "info"
 	else
 		display_alert "Skipping" "Wireless drivers for Realtek 8852BS SDIO chipset" "info"
 	fi
@@ -504,13 +433,13 @@ driver_rtl88x2cs() {
 	if linux-version compare "${version}" ge 5.9 && [[ "$LINUXFAMILY" == meson64 ]]; then
 
 		# Attach to specific commit (track branch:tune_for_jethub)
-		local rtl88x2csver='commit:f4263fc6ecd11465bf60ce142aa76e2e85e2cbf3' # Commit date: Sep 1, 2026 (please update when updating commit ref)
+		local rtl88x2csver='commit:83b56ec47bef8f3a9e5df6d6e5ca01b4697b1052' # Commit date: Dec 18, 2026 (please update when updating commit ref)
 
 		display_alert "Adding" "Wireless drivers for Realtek 88x2cs chipsets ${rtl88x2csver}" "info"
 
 		fetch_from_repo "$GITHUB_SOURCE/jethome-iot/rtl88x2cs" "rtl88x2cs" "${rtl88x2csver}" "yes" # https://github.com/jethome-iot/rtl88x2cs
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl88x2cs"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl88x2cs"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl88x2cs/"
 		cp -R "${SRC}/cache/sources/rtl88x2cs/${rtl88x2csver#*:}"/{core,hal,include,os_dep,platform,halmac.mk,ifcfg-wlan0,rtl8822c.mk,runwpa,wlan0dhcp} \
 			"$kerneldir/drivers/net/wireless/rtl88x2cs"
@@ -551,19 +480,17 @@ driver_uwe5622() {
 
 	if linux-version compare "${version}" ge 5.15 && [[ "$LINUXFAMILY" == sun* || "$LINUXFAMILY" == rockchip64 || "$LINUXFAMILY" == rk35xx ]]; then
 
-		# Attach to specific commit
-		local uwe5622ver='commit:6eb218457c35cc4862f43a694708f74cf03370eb' # Commit date: Sep 9, 2026 (please update when updating commit ref)
+		display_alert "Adding" "Wireless drivers for Unisoc uwe5622 driver" "info"
 
-		display_alert "Adding" "Wireless drivers for Unisoc uwe5622 driver ${uwe5622ver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/armbian/uwe5622" "uwe5622" "${uwe5622ver}" "yes" # https://github.com/armbian/uwe5622
+		local armbian_drivers_dir
+		kernel_drivers_fetch_armbian_drivers
 		cd "$kerneldir" || exit
 
-		rm -rf "$kerneldir/drivers/net/wireless/uwe5622"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/uwe5622"
 		mkdir -p "$kerneldir/drivers/net/wireless/uwe5622/"
 
 		# Copy entire driver directory
-		cp -R "${SRC}/cache/sources/uwe5622/${uwe5622ver#*:}"/{tty-sdio,unisocwcn,unisocwifi,Kconfig,Makefile} \
+		cp -R "${armbian_drivers_dir}/uwe5622"/{tty-sdio,unisocwcn,unisocwifi,Kconfig,Makefile} \
 			"$kerneldir/drivers/net/wireless/uwe5622"
 
 		# Add to section Makefile
@@ -573,9 +500,45 @@ driver_uwe5622() {
 		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/uwe5622\/Kconfig"' \
 			"$kerneldir/drivers/net/wireless/Kconfig"
 
-		display_alert "Done adding" "Wireless drivers for Unisoc uwe5622 driver ${uwe5622ver}" "info"
+		display_alert "Done adding" "Wireless drivers for Unisoc uwe5622 driver" "info"
 	else
 		display_alert "Skipping" "Wireless drivers for Unisoc uwe5622 driver" "info"
+	fi
+}
+
+driver_swt6621s() {
+
+	# Wireless/Bluetooth drivers for the Seekwave SWT6621S (SV6160LITE) SDIO module
+	# Sources are added by family and kernel version; the kernel configs decide where CONFIG_SWT6621S is on
+	# Firmware: armbian-firmware seekwave/ (found without firmware_dir); modules autoload by SDIO/platform alias
+
+	if [[ "${LINUXFAMILY}" == rk35xx && "${BRANCH}" == vendor* ]] ||
+		{ [[ "${LINUXFAMILY}" == sunxi64 ]] && linux-version compare "${version}" ge 6.18; } ||
+		{ [[ "${LINUXFAMILY}" == rockchip64 ]] && linux-version compare "${version}" ge 7.3; }; then
+
+		display_alert "Adding" "Wireless drivers for Seekwave SWT6621S" "info"
+
+		local armbian_drivers_dir
+		kernel_drivers_fetch_armbian_drivers
+		cd "$kerneldir" || exit
+
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/swt6621s"
+		mkdir -p "$kerneldir/drivers/net/wireless/swt6621s/"
+
+		# Copy the driver source (Kconfig, Makefile, swt6621s-config.h, include, the three module dirs)
+		cp -R "${armbian_drivers_dir}"/swt6621s/src/{Kconfig,Makefile,swt6621s-config.h,include,seekwaveplatform_lite,swt6621s_wifi,swtbt4l} \
+			"$kerneldir/drivers/net/wireless/swt6621s"
+
+		# Add to section Makefile
+		echo "obj-\$(CONFIG_SWT6621S) += swt6621s/" >> "$kerneldir/drivers/net/wireless/Makefile"
+
+		# Add to Kconfig
+		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/swt6621s\/Kconfig"' \
+			"$kerneldir/drivers/net/wireless/Kconfig"
+
+		display_alert "Done adding" "Wireless drivers for Seekwave SWT6621S" "info"
+	else
+		display_alert "Skipping" "Wireless drivers for Seekwave SWT6621S" "info"
 	fi
 }
 
@@ -682,33 +645,31 @@ driver_rtl8723cs() {
 
 ###  The vendor's RTL8723DS driver is still required for RockPI-S support because
 ###  the RTW88 driver for the chip configures its RF gains incorrectly
-###  so restrict application to rockchip64 family
+###  D1's vendor kernel also needs this driver for the MangoPi MQ Pro's SDIO Wi-Fi.
 driver_rtl8723DS() {
 
 	# Wireless drivers for Realtek 8723DS chipsets
 
-	if linux-version compare "${version}" ge 5.0 && [[ "$LINUXFAMILY" == rockchip64 ]]; then
+	if linux-version compare "${version}" ge 5.0 && [[ "$LINUXFAMILY" == rockchip64 || "$LINUXFAMILY" == d1 ]]; then
 
-		# Attach to specific commit (was "branch:master")
-		local rtl8723dsver='commit:b5c8a00c52918c2f98c000551b0c5fc5e365f87e' # Commit date: Sep 9th 2026 (please update when updating commit ref)
+		display_alert "Adding" "Wireless drivers for Realtek 8723DS chipsets" "info"
 
-		display_alert "Adding" "Wireless drivers for Realtek 8723DS chipsets ${rtl8723dsver}" "info"
-
-		fetch_from_repo "$GITHUB_SOURCE/armbian/rtl8723ds" "rtl8723ds" "${rtl8723dsver}" "yes" # https://github.com/armbian/rtl8723ds
+		local armbian_drivers_dir
+		kernel_drivers_fetch_armbian_drivers
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8723ds"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl8723ds"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl8723ds/"
-		cp -R "${SRC}/cache/sources/rtl8723ds/${rtl8723dsver#*:}"/{core,hal,include,os_dep,platform} \
+		cp -R "${armbian_drivers_dir}/rtl8723ds"/{core,hal,include,os_dep,platform} \
 			"$kerneldir/drivers/net/wireless/rtl8723ds"
 
 		# Makefile
-		cp "${SRC}/cache/sources/rtl8723ds/${rtl8723dsver#*:}/Makefile" \
+		cp "${armbian_drivers_dir}/rtl8723ds/Makefile" \
 			"$kerneldir/drivers/net/wireless/rtl8723ds/Makefile"
 
 		# Kconfig
-		sed -i 's/---help---/help/g' "${SRC}/cache/sources/rtl8723ds/${rtl8723dsver#*:}/Kconfig"
-		cp "${SRC}/cache/sources/rtl8723ds/${rtl8723dsver#*:}/Kconfig" \
+		cp "${armbian_drivers_dir}/rtl8723ds/Kconfig" \
 			"$kerneldir/drivers/net/wireless/rtl8723ds/Kconfig"
+		sed -i 's/---help---/help/g' "$kerneldir/drivers/net/wireless/rtl8723ds/Kconfig"
 
 		# Disable debug
 		sed -i "s/^CONFIG_RTW_DEBUG.*/CONFIG_RTW_DEBUG = n/" \
@@ -719,7 +680,7 @@ driver_rtl8723DS() {
 		sed -i '/source "drivers\/net\/wireless\/ti\/Kconfig"/a source "drivers\/net\/wireless\/rtl8723ds\/Kconfig"' \
 			"$kerneldir/drivers/net/wireless/Kconfig"
 
-		display_alert "Done adding" "Wireless drivers for Realtek 8723DS chipsets ${rtl8723dsver}" "info"
+		display_alert "Done adding" "Wireless drivers for Realtek 8723DS chipsets" "info"
 	else
 		display_alert "Skipping" "Wireless drivers for Realtek 8723DS chipsets" "info"
 	fi
@@ -748,7 +709,7 @@ driver_rtl8723DU() {
 
 		fetch_from_repo "$GITHUB_SOURCE/lwfinger/rtl8723du" "rtl8723du" "${rtl8723duver}" "yes" # https://github.com/lwfinger/rtl8723du
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8723du"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl8723du"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl8723du/"
 		cp -R "${SRC}/cache/sources/rtl8723du/${rtl8723duver#*:}"/{core,hal,include,os_dep,platform} \
 			"$kerneldir/drivers/net/wireless/rtl8723du"
@@ -829,7 +790,7 @@ driver_rtl8188EU_rtl8188ETV() {
 
 		fetch_from_repo "$GITHUB_SOURCE/aircrack-ng/rtl8188eus" "rtl8188eu" "${rtl8188euver}" "yes" # https://github.com/aircrack-ng/rtl8188eus
 		cd "$kerneldir" || exit
-		rm -rf "$kerneldir/drivers/net/wireless/rtl8188eu"
+		kernel_drivers_rm_sources "$kerneldir/drivers/net/wireless/rtl8188eu"
 		mkdir -p "$kerneldir/drivers/net/wireless/rtl8188eu/"
 		cp -R "${SRC}/cache/sources/rtl8188eu/${rtl8188euver#*:}"/{core,hal,include,os_dep,platform} \
 			"$kerneldir/drivers/net/wireless/rtl8188eu"

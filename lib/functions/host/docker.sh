@@ -15,14 +15,8 @@ function check_and_install_docker_daemon() {
 	if [[ "${1}" == docker && -f /etc/debian_version && -z "$(command -v docker)" ]]; then
 		DOCKER_BINARY="docker-ce"
 
-		# add exception for Ubuntu Focal until Docker provides dedicated binary
 		codename=$(cat /etc/os-release | grep VERSION_CODENAME | cut -d"=" -f2)
 		codeid=$(cat /etc/os-release | grep ^NAME | cut -d"=" -f2 | awk '{print tolower($0)}' | tr -d '"' | awk '{print $1}')
-		[[ "${codename}" == "debbie" ]] && codename="buster" && codeid="debian"
-		[[ "${codename}" == "ulyana" || "${codename}" == "jammy" ]] && codename="focal" && codeid="ubuntu"
-
-		# different binaries for some. TBD. Need to check for all others
-		[[ "${codename}" =~ focal|hirsute ]] && DOCKER_BINARY="docker containerd docker.io"
 
 		display_alert "Docker not installed." "Installing" "Info"
 		sudo bash -c "echo \"deb [arch=$(dpkg --print-architecture)] https://download.docker.com/linux/${codeid} ${codename} stable\" > /etc/apt/sources.list.d/docker.list"
@@ -54,7 +48,7 @@ function get_docker_info_once() {
 		DOCKER_INFO="$({ docker info 2> /dev/null && echo "DOCKER_INFO_OK"; } || true)"
 		declare -g -r DOCKER_INFO="${DOCKER_INFO}" # readonly
 
-		if docker --version | grep -q podman; then
+		if [[ "$(docker --version)" == *podman* ]]; then
 			DOCKER_IS_PODMAN="yes"
 		# when `docker` is a shim to `podman`, it will report its version as "podman version #.#.#"
 		else
@@ -599,6 +593,10 @@ function docker_cli_prepare_launch() {
 	# DOCKER_PRIVILEGED=no switches to a narrow capability set.
 	if [[ "${DOCKER_PRIVILEGED:-yes}" == "yes" ]]; then
 		DOCKER_ARGS+=("--privileged")
+		# Host kernel modules, so modprobe in the container can load a filesystem module (btrfs, f2fs, xfs).
+		if [[ -d "/lib/modules/$(uname -r)" ]]; then
+			DOCKER_ARGS+=("--mount" "type=bind,source=/lib/modules,target=/lib/modules,readonly")
+		fi
 	else
 		DOCKER_ARGS+=(
 			"--device=/dev/loop-control:/dev/loop-control"
@@ -712,10 +710,14 @@ function docker_cli_prepare_launch() {
 	loop_over_armbian_mountpoints prepare_docker_args_for_mountpoint
 
 	# @TODO: auto-compute this list; just get the dirs and filter some out?
-	for MOUNT_DIR in "lib" "config" "extensions" "packages" "patch" "tools" "userpatches"; do
+	for MOUNT_DIR in "lib" "config" "extensions" "packages" "patch" "tools"; do
 		mkdir -p "${SRC}/${MOUNT_DIR}"
 		DOCKER_ARGS+=("--mount" "type=bind,source=${SRC}/${MOUNT_DIR},target=${DOCKER_ARMBIAN_TARGET_PATH}/${MOUNT_DIR}")
 	done
+
+	# userpatches: the host side is wherever USERPATCHES_PATH says; inside the container it always sits at the default location.
+	mkdir -p "${USERPATCHES_PATH}"
+	DOCKER_ARGS+=("--mount" "type=bind,source=${USERPATCHES_PATH},target=${DOCKER_ARMBIAN_TARGET_PATH}/userpatches")
 
 	if [[ "${DOCKER_SERVER_REQUIRES_LOOP_HACKS}" == "yes" ]]; then
 		display_alert "Adding /dev/loop* hacks for" "${DOCKER_ARMBIAN_HOST_OS_UNAME}" "debug"
@@ -780,7 +782,7 @@ function docker_cli_launch() {
 		run_host_command_logged find "${SRC}/config" -name ".DS_Store" -type f -delete "||" true
 		run_host_command_logged find "${SRC}/packages" -name ".DS_Store" -type f -delete "||" true
 		run_host_command_logged find "${SRC}/patch" -name ".DS_Store" -type f -delete "||" true
-		run_host_command_logged find "${SRC}/userpatches" -name ".DS_Store" -type f -delete "||" true
+		run_host_command_logged find "${USERPATCHES_PATH}" -name ".DS_Store" -type f -delete "||" true
 	fi
 
 	# This check is performed in order to set up the host so that it has a loop device, as calling losetup inside of

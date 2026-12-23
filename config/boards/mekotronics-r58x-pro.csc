@@ -1,5 +1,5 @@
 # Rockchip RK3588 SoC octa core 4-16GB SoC 2x1GBe eMMC USB3 NVMe SATA WiFi/BT HDMI DP HDMI-In RS232 RS485 LCD RotaryEncoder
-declare -g BOARD_NAME="Mekotronics R58X-Pro"
+declare -g BOARD_NAME="R58X-Pro"
 declare -g BOARD_VENDOR="mekotronics"
 declare -g BOARDFAMILY="rockchip-rk3588"
 declare -g BOARD_MAINTAINER=""
@@ -14,7 +14,7 @@ declare -g IMAGE_PARTITION_TABLE="gpt"
 
 enable_extension "uboot-mainline-mmc-env-storage" # store u-boot env in mmc (boot0/boot1)
 
-if [[ "${BRANCH}" == "vendor" ]]; then
+if [[ "${BRANCH}" == vendor* ]]; then
 	# Attention: does _not_ use the vendor/mekotronics shared config anymore; mainline u-boot also for vendor kernel.
 
 	display_alert "$BOARD" "vendor configuration applied for $BOARD / $BRANCH" "info"
@@ -32,14 +32,17 @@ fi
 display_alert "$BOARD" "applying mainline configuration for $BOARD / $BRANCH" "info"
 declare -g BOOT_SCENARIO="tpl-blob-atf-mainline" # Mainline ATF
 
+# The segment LCD is not in the (upstream) board DT; it's an Armbian overlay. The vendor DT has it inline.
+[[ "${BRANCH}" != vendor* ]] && declare -g DEFAULT_OVERLAYS="mekotronics-r58x-pro-lcd"
+
 function post_family_config__meko_r58x_pro_use_mainline_uboot() {
 	display_alert "$BOARD" "mainline u-boot overrides for $BOARD / $BRANCH" "info"
 
 	declare -g BOOTCONFIG="mekotronics-r58x-pro-rk3588_defconfig" # mainline
 	declare -g BOOTDELAY=1
 	declare -g BOOTSOURCE="https://github.com/u-boot/u-boot.git"
-	declare -g BOOTBRANCH="tag:v2026.07"
-	declare -g BOOTPATCHDIR="v2026.07"
+	declare -g BOOTBRANCH="tag:v2026.10"
+	declare -g BOOTPATCHDIR="v2026.10"
 	declare -g BOOTDIR="u-boot-${BOARD}"
 
 	declare -g UBOOT_TARGET_MAP="BL31=bl31.elf ROCKCHIP_TPL=${RKBIN_DIR}/${DDR_BLOB};;u-boot-rockchip.bin"
@@ -65,7 +68,7 @@ function pre_config_uboot_target__meko_r58x_pro_patch_rockchip_common_boot_order
 
 function pre_config_uboot_target__meko_r58x_pro_patch_uboot_dtsi_for_ums() {
 	display_alert "u-boot for ${BOARD}" "u-boot: add to u-boot dtsi for UMS" "info" # avoid a patch, just append to the dtsi file
-	# Append to the t6 u-boot dtsi file with stuff for enabling gadget/otg/peripheral mode
+	# Create the meko-r58x-pro u-boot dtsi file with stuff for enabling gadget/otg/peripheral mode
 	cat <<- EOD >> arch/arm/dts/rk3588-mekotronics-r58x-pro-u-boot.dtsi
 		#include "rk3588-generic-u-boot.dtsi"
 		&u2phy0 { status = "okay"; };
@@ -137,10 +140,10 @@ function post_family_tweaks_bsp__meko_r58x_pro_lcd_clock_add_systemd_service() {
 	cat <<- 'LCD_CLOCK_SYSTEMD_SERVICE' > "$destination"/lib/systemd/system/lcd-clock.service
 		[Unit]
 		Description=Update segment LCD clock display
-		ConditionPathExists=/sys/devices/platform/lcd_vk2c21/display
+		ConditionPathExistsGlob=/sys/bus/platform/drivers/lcd-vk2c21/*/display
 		[Service]
 		Type=oneshot
-		ExecStart=bash -c 'echo " $(date +%%H)-$(date +%%M) " > /sys/devices/platform/lcd_vk2c21/display'
+		ExecStart=bash -c 'for d in /sys/bus/platform/drivers/lcd-vk2c21/*/display; do echo " $(date +%%H)-$(date +%%M) " > "$d"; done'
 	LCD_CLOCK_SYSTEMD_SERVICE
 
 	cat <<- 'LCD_CLOCK_SYSTEMD_TIMER' > "$destination"/lib/systemd/system/lcd-clock.timer
@@ -153,6 +156,31 @@ function post_family_tweaks_bsp__meko_r58x_pro_lcd_clock_add_systemd_service() {
 		[Install]
 		WantedBy=timers.target
 	LCD_CLOCK_SYSTEMD_TIMER
+
+	return 0
+}
+
+# udev marks every platform sound card SOUND_FORM_FACTOR=internal, so PipeWire/PulseAudio show all of them as "Built-in Audio".
+# Name the mainline (edge/bleedingedge) cards after their ports instead; ID_PATH comes from the DT node names.
+function post_family_tweaks_bsp__meko_r58x_pro_sound_card_names() {
+	[[ "${BRANCH}" == *edge ]] || return 0
+	display_alert "${BOARD}" "adding sound card names udev rule to BSP" "info"
+	: "${destination:?destination is not set}"
+
+	mkdir -p "${destination}"/etc/udev/rules.d
+	cat <<- 'SOUND_CARD_NAMES_UDEV_RULES' > "${destination}"/etc/udev/rules.d/90-mekotronics-r58x-pro-sound-names.rules
+		# Mekotronics R58X-Pro: name the sound cards after their ports.
+		# udev marks every platform sound card SOUND_FORM_FACTOR=internal, so
+		# PipeWire/PulseAudio show all of them as "Built-in Audio".
+		SUBSYSTEM!="sound", GOTO="r58x_pro_sound_end"
+		KERNEL!="card*", GOTO="r58x_pro_sound_end"
+		ENV{ID_PATH}=="platform-hdmi0-sound", ENV{SOUND_FORM_FACTOR}="tv", ENV{ID_MODEL_FROM_DATABASE}="HDMI Out"
+		ENV{ID_PATH}=="platform-dp1-sound", ENV{SOUND_FORM_FACTOR}="tv", ENV{ID_MODEL_FROM_DATABASE}="DisplayPort Out"
+		ENV{ID_PATH}=="platform-dp0-sound", ENV{SOUND_FORM_FACTOR}="tv", ENV{ID_MODEL_FROM_DATABASE}="USB-C DisplayPort Out"
+		ENV{ID_PATH}=="platform-hdmi-receiver-sound", ENV{SOUND_FORM_FACTOR}="", ENV{ID_MODEL_FROM_DATABASE}="HDMI In"
+		ENV{ID_PATH}=="platform-analog-sound", ENV{SOUND_FORM_FACTOR}="headset", ENV{ID_MODEL_FROM_DATABASE}="Headphones / Mic"
+		LABEL="r58x_pro_sound_end"
+	SOUND_CARD_NAMES_UDEV_RULES
 
 	return 0
 }

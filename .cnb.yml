@@ -3,6 +3,12 @@ $:
     - runner:
         tags: cnb:arch:amd64
         cpus: 5
+      imports:
+        # 密钥仓库注入为环境变量（两个文件的 allow_events 均须含 vscode）：
+        #   rk3399-mcp.yml -> RK3399_MCP_URL / RK3399_MCP_KEY
+        #   github.yml     -> GITHUB_USER / GITHUB_TOKEN / GITHUB_REPO
+        - https://cnb.cool/zhanfenghua/armbian-build-secrets/-/blob/main/rk3399-mcp.yml
+        - https://cnb.cool/zhanfenghua/armbian-build-secrets/-/blob/main/github.yml
       docker:
         image: docker.cnb.cool/zhanfenghua/cnb_omp-image:latest
         volumes:

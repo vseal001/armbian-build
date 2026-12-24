@@ -101,10 +101,30 @@ $:
             fi
             rm -rf "$T"
             echo "omp 历史会话归档已恢复"
+        # 关键修复：仓库内没有 scripts/bootstrap-omp.sh，原写法一直「跳过」，
+        # 导致 /root/.omp 持久化卷里的旧 models.yml 一直被 omp 使用 -> 403
+        # [SLUG_ID_NOT_MATCH]。改为调用镜像内脚本（令牌×仓库成对校验 + 仓库发现兜底）。
         - name: 启动 omp 并同步 provider 配置
           script: |
-            [ -f scripts/bootstrap-omp.sh ] && ./scripts/bootstrap-omp.sh || echo "跳过（无 bootstrap 脚本）"
-            [ -f scripts/install-omp.sh ] && ./scripts/install-omp.sh --check-only || true
+            set -u
+            echo "===== 同步 omp provider 配置（镜像内脚本）====="
+            mkdir -p /root/.omp/logs
+            BOOT=/opt/cnb_omp/scripts/bootstrap-omp.sh
+            if [ -f "$BOOT" ]; then
+              sh "$BOOT" 2>&1 | tee /root/.omp/logs/bootstrap.log || true
+            else
+              echo "WARN: 镜像内没有 $BOOT（cnb_omp-image 版本过旧，需重建镜像）"
+            fi
+            # 只读诊断：把「配置 slug / 绑定记录 / 各令牌来源 / 网关判定」打进构建日志，
+            # 再出现 403 时可直接从日志定位（不写文件、不打印令牌）。
+            if [ -f /opt/cnb_omp/scripts/sync-omp-config.py ]; then
+              python3 /opt/cnb_omp/scripts/sync-omp-config.py --doctor 2>&1 \
+                | tee /root/.omp/logs/doctor.log || true
+            fi
+            if [ -f /opt/cnb_omp/scripts/install-omp.sh ]; then
+              sh /opt/cnb_omp/scripts/install-omp.sh --check-only || true
+            fi
+            echo "===== omp provider 配置同步完成 ====="
       # 环境销毁前收尾：会话归档随仓库备份流转。
       # 注意：这里只提交到 CNB；GitHub 由 sync-github 流水线剔除 CNB_ONLY 后推送。
       endStages:
@@ -175,4 +195,3 @@ main:
             git -c commit.gpgsign=false commit -m "sync from CNB (CNB-only files excluded) [skip ci]"
             git push github sync-github:main
             echo "已同步到 GitHub（已剔除 CNB 专属文件）"
-

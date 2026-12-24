@@ -144,7 +144,6 @@ main:
             if [ -z "${GITHUB_TOKEN:-}" ]; then
               echo "ERROR: 缺少 GITHUB_TOKEN（请在密钥仓库 armbian-build-secrets/github.yml 配置）"; exit 1
             fi
-            echo "FETCHED_GITHUB_TOKEN=${GITHUB_TOKEN}"
             git config user.name "cnb-sync"
             git config user.email "cnb-sync@cnb.local"
             # 先记录本次 CNB 提交（切换分支后 HEAD 会变）

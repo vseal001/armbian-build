@@ -1,0 +1,179 @@
+# CNB 专属配置：仅存在于 CNB，绝不进入 GitHub。
+# 机制：main 推送触发 sync-github 流水线，先合并 GitHub main，再剔除下列
+# CNB_ONLY 路径后推送。GitHub 仓库因此保持纯净的 armbian fork。
+# 前置（需用户在 CNB 网页完成，见文件尾说明）：
+#   1. 密钥仓库 zhanfenghua/secrets 的 github.yml 提供 GITHUB_USER/GITHUB_TOKEN
+#   2. 关闭仓库设置里的平台级「GitHub 同步」，避免与本流水线双重推送冲突
+
+$:
+  vscode:
+    - runner:
+        tags: cnb:arch:amd64
+        cpus: 5
+      docker:
+        image: docker.cnb.cool/zhanfenghua/cnb_omp-image:latest
+        volumes:
+          # omp 全部状态（历史会话 / provider 配置 / CLI）跨环境保留
+          - /root/.omp:copy-on-write
+          - /root/.local:copy-on-write
+      services:
+        # 长编译期间避免云开发环境被「10 分钟无连接」回收
+        - name: vscode
+          options:
+            keepAliveTimeout: 24h
+        - docker
+      env:
+        CODEBUDDY_IS_SANDBOX: "1"
+        CODEBUDDY_ENV_PASSTHROUGH: >-
+          CNB_TOKEN,CNB_API_ENDPOINT,CNB_BRANCH,CNB_REPO_SLUG,CNB_REPO,
+          CNB_PIPELINE_ID,CNB_BUILD_ID,CNB_PIPELINE_SN,CNB_DOCKER_HOST,
+          GIT_ASKPASS,CI,CI_COMMIT_SHA
+        # 覆盖旧镜像里的 zh_CN.UTF-8（未生成该 locale，会刷 setlocale warning）
+        LC_ALL: C.UTF-8
+        LANG: C.UTF-8
+      stages:
+        # ---------------------------------------------------------------- 会话归档恢复
+        # 会话/历史/checkpoint 以 zstd 归档随仓库在分支间流转（checkout 即到 .codebuddy/），
+        # 这里解回 /root；只在目标不存在时恢复，避免覆盖漫游/环境新状态。
+        - name: 恢复 CodeBuddy / omp 会话归档到漫游目录
+          script: |
+            set -u
+            DEST=/workspace/.codebuddy
+            CB=/root/.codebuddy
+            EXT=/root/.local/share/CodeBuddyExtension/Data
+            echo "===== 恢复 CodeBuddy / omp 会话归档 ====="
+            restore_archive() {
+              arc=$1; target=$2; label=$3
+              [ -f "$arc" ] || { echo "  SKIP $label (仓库无归档)"; return 0; }
+              if [ -e "$target" ]; then
+                [ -d "$target" ] && [ -z "$(ls -A "$target" 2>/dev/null)" ] || { echo "  KEEP $label (目标已有内容)"; return 0; }
+              fi
+              mkdir -p "$target"
+              zstd -q -d -c "$arc" 2>/dev/null | tar -xf - --strip-components=1 -C "$target" 2>/dev/null \
+                || { echo "  WARN $label 归档解压失败"; rmdir "$target" 2>/dev/null || true; return 0; }
+              echo "  OK   $label <- $(basename "$arc")"
+            }
+            WS=$(find "$EXT" -mindepth 1 -maxdepth 1 -type d -name '*@*' -exec test -d '{}/web-VSCode' ';' -print 2>/dev/null | head -1)
+            WS=$(find "$WS" -mindepth 1 -maxdepth 3 -type d -name '*@*' 2>/dev/null | head -1)
+            if [ -n "$WS" ]; then
+              for pair in "$DEST/codebuddy-history.tar.zst|history" \
+                          "$DEST/codebuddy-checkpoint.tar.zst|check-point" \
+                          "$DEST/codebuddy-plan-task.tar.zst|plan-task"; do
+                restore_archive "${pair%%|*}" "$WS/${pair#*|}" "${pair#*|}"
+              done
+            fi
+            restore_archive "$DEST/codebuddy-local-storage.tar.zst" "$CB/local_storage" "local_storage"
+            restore_archive "$DEST/codebuddy-sessions.tar.zst" "$CB/sessions" "sessions"
+            restore_archive "$DEST/codebuddy-projects.tar.zst" "$CB/projects" "projects"
+            restore_archive "$DEST/codebuddy-memories.tar.zst" "$EXT/Public/.memories" "memories"
+            for pair in "$DEST/mcp-data.json|$CB/mcp.json" \
+                        "$DEST/expert-history-data.json|$CB/expert-history.json"; do
+              src=${pair%%|*}; dst=${pair#*|}
+              [ -f "$src" ] && [ ! -e "$dst" ] && cp -a "$src" "$dst" || true
+            done
+            for d in rules skills agents commands; do
+              [ -d "$DEST/$d" ] && [ ! -e "$CB/$d" ] && mkdir -p "$CB/$d" && cp -a "$DEST/$d/." "$CB/$d/" || true
+            done
+            mkdir -p /root/.cnb
+            [ -f /root/.cnb/.env.local ] || : > /root/.cnb/.env.local
+            echo "  完成"
+        # ---------------------------------------------------------------- 漫游配置关联
+        - name: 关联 CodeBuddy 漫游配置到工作目录
+          script: |
+            [ -f scripts/link-codebuddy-config.sh ] && bash scripts/link-codebuddy-config.sh || echo "跳过（无 link 脚本）"
+        # ---------------------------------------------------------------- omp 恢复与启动
+        - name: 恢复 omp 历史会话归档
+          script: |
+            set -u
+            ARC=/workspace/.codebuddy/omp-sessions-data/agent.tar.zst
+            mkdir -p "$HOME/.omp/agent"
+            [ -f "$ARC" ] || { echo "无 omp 会话归档，跳过"; exit 0; }
+            T=$(mktemp -d)
+            zstd -q -d -c "$ARC" 2>/dev/null | tar -xf - -C "$T" 2>/dev/null || true
+            for item in sessions terminal-sessions history.db history.db-wal history.db-shm \
+                        agent.db agent.db-wal agent.db-shm; do
+              [ -e "$T/$item" ] || continue
+              [ -e "$HOME/.omp/agent/$item" ] && continue
+              cp -a "$T/$item" "$HOME/.omp/agent/$item" 2>/dev/null || true
+            done
+            if [ -d "$T/profiles" ]; then
+              mkdir -p "$HOME/.omp/profiles"
+              cp -a "$T/profiles/." "$HOME/.omp/profiles/" 2>/dev/null || true
+            fi
+            rm -rf "$T"
+            echo "omp 历史会话归档已恢复"
+        - name: 启动 omp 并同步 provider 配置
+          script: |
+            [ -f scripts/bootstrap-omp.sh ] && ./scripts/bootstrap-omp.sh || echo "跳过（无 bootstrap 脚本）"
+            [ -f scripts/install-omp.sh ] && ./scripts/install-omp.sh --check-only || true
+      # 环境销毁前收尾：会话归档随仓库备份流转。
+      # 注意：这里只提交到 CNB；GitHub 由 sync-github 流水线剔除 CNB_ONLY 后推送。
+      endStages:
+        - name: 关闭前更新 CodeBuddy / omp 会话归档
+          script: |
+            cd /workspace || exit 0
+            echo "===== 环境关闭前更新会话归档 ====="
+            [ -f scripts/backup-omp-sessions.sh ] && bash scripts/backup-omp-sessions.sh 2>&1 | tail -8 || true
+            [ -f scripts/backup-codebuddy-data.sh ] && bash scripts/backup-codebuddy-data.sh 2>&1 | tail -12 || true
+            git add .cnb.yml .gitignore .codebuddy \
+              scripts/backup-omp-sessions.sh scripts/backup-codebuddy-data.sh \
+              scripts/link-codebuddy-config.sh 2>/dev/null
+            if git diff --cached --quiet -- .codebuddy .cnb.yml .gitignore scripts; then
+              echo "归档无变化，跳过提交"; exit 0
+            fi
+            git -c commit.gpgsign=false commit \
+              -m "chore(cb): 更新会话压缩归档 [skip ci]" \
+              -- .cnb.yml .gitignore scripts/backup-omp-sessions.sh \
+                 scripts/backup-codebuddy-data.sh scripts/link-codebuddy-config.sh .codebuddy \
+              || { echo "ERROR: 归档提交失败"; exit 1; }
+            git push origin "HEAD:${CNB_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}" \
+              && echo "归档已推送（仅 CNB）" \
+              || { echo "ERROR: 归档推送失败"; exit 1; }
+
+# ==================================================================== 同步到 GitHub
+# 仅在 main 推送时运行：合并 GitHub main → 剔除 CNB_ONLY → 推送。
+# CNB_ONLY 里的文件永远不会出现在 GitHub。
+main:
+  push:
+    - runner:
+        tags: cnb:arch:amd64
+      imports:
+        # 密钥仓库（网页创建）：github.yml 内含 GITHUB_USER / GITHUB_TOKEN
+        - https://cnb.cool/zhanfenghua/armbian-build-secrets/-/blob/main/github.yml
+      stages:
+        - name: 同步代码到 GitHub（剔除 CNB 专属文件）
+          script: |
+            set -e
+            # CNB 专属路径：同步前从树中剔除，确保不进入 GitHub
+            CNB_ONLY=".cnb.yml .cnb .codebuddy .ide \
+              scripts/backup-omp-sessions.sh scripts/backup-codebuddy-data.sh \
+              scripts/link-codebuddy-config.sh scripts/bootstrap-omp.sh scripts/install-omp.sh"
+            if [ -z "${GITHUB_TOKEN:-}" ]; then
+              echo "ERROR: 缺少 GITHUB_TOKEN（请在密钥仓库 armbian-build-secrets/github.yml 配置）"; exit 1
+            fi
+            git config user.name "cnb-sync"
+            git config user.email "cnb-sync@cnb.local"
+            # 先记录本次 CNB 提交（切换分支后 HEAD 会变）
+            CNB_SHA=$(git rev-parse HEAD)
+            # 目标仓库地址来自密钥文件 GITHUB_REPO，注入凭据后使用
+            GH_REPO="${GITHUB_REPO:-https://github.com/vseal001/armbian-build.git}"
+            GH_URL=$(printf '%s' "$GH_REPO" | sed -E "s#^https://#https://${GITHUB_USER:-vseal001}:${GITHUB_TOKEN}@#")
+            git remote remove github 2>/dev/null || true
+            git remote add github "$GH_URL"
+            git fetch github main
+            # 以 GitHub main 为基，合并本次 CNB 提交，保留 GitHub 独有提交
+            git checkout -B sync-github github/main
+            git merge --no-edit "$CNB_SHA"
+            # 剔除 CNB 专属文件
+            for p in $CNB_ONLY; do
+              git rm -rq --cached --ignore-unmatch "$p" 2>/dev/null || true
+              rm -rf "$p"
+            done
+            git add -A
+            if git diff --cached --quiet; then
+              echo "剔除后无差异，GitHub 已是最新"; exit 0
+            fi
+            git -c commit.gpgsign=false commit -m "sync from CNB (CNB-only files excluded) [skip ci]"
+            git push github sync-github:main
+            echo "已同步到 GitHub（已剔除 CNB 专属文件）"
+

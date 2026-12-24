@@ -29,6 +29,7 @@ on:
         type: choice
         options:
           - "rockchip64"
+          - "agilex5"
           - "bcm2711"
           - "cix-p1"
           - "d1"
@@ -56,10 +57,12 @@ on:
           - "mvebu"
           - "mvebu64"
           - "nuvoton-ma35d1"
+          - "odroidu2"
           - "odroidxu4"
           - "phytium-embedded"
           - "qcs6490"
           - "qrb2210"
+          - "realtek-rtd129x"
           - "realtek-rtd1619b"
           - "rk35xx"
           - "rockchip"
@@ -68,9 +71,8 @@ on:
           - "rockchip-rv1126"
           - "s5p6818"
           - "sc8280xp"
-          - "seeed-rk3576"
-          - "seeed-rk3588"
           - "sm8250"
+          - "sm8450-negroni"
           - "sm8550"
           - "sm8550-sheng"
           - "sm8750"
@@ -78,6 +80,7 @@ on:
           - "sophgo-sg200x-riscv64"
           - "spacemit"
           - "spacemit-k3"
+          - "sprd-ums512"
           - "starfive"
           - "starfive2"
           - "sun4i"
@@ -97,10 +100,10 @@ on:
           - "sun9i"
           - "thead"
           - "uefi-arm64"
+          - "uefi-arm64-dt"
           - "uefi-loong64"
           - "uefi-riscv64"
           - "uefi-x86"
-          - "uefidt"
           - "virtual"
           - "zynq"
       board:
@@ -110,10 +113,12 @@ on:
         type: choice
         options:
           - "kc2-k10plus"
+          - "agilex5-socdk"
           - "rpi4b"
           - "cix-acpi"
           - "mangopi-mq"
           - "nezha"
+          - "bananapir3mini"
           - "bananapir4"
           - "gl-mt2500"
           - "gl-mt2500-v2"
@@ -121,14 +126,18 @@ on:
           - "cubox-i"
           - "udoo"
           - "imx7sabre"
+          - "debix-model-a"
           - "mba8mpxl"
           - "mba8mpxl-ras314"
           - "tq-smarc2-tqma8mpxs"
+          - "verdin-imx8mm"
           - "maaxboard-8ulp"
+          - "debix-model-c"
           - "mba93xxca-tqma93xx"
           - "mba93xxla-mini"
           - "jethubj100"
           - "jethubj200"
+          - "jethubj310"
           - "jethubj80"
           - "beaglebadge"
           - "beaglebone-ai64"
@@ -184,13 +193,19 @@ on:
           - "clearfogbase"
           - "clearfogpro"
           - "helios4"
+          - "turris-omnia"
           - "espressobin"
           - "macchiatobin-doubleshot"
           - "numaker-iot-ma35d16f90"
+          - "odroidu2"
+          - "odroidu3"
+          - "odroidx2"
           - "odroidxu4"
           - "phytiumpi"
           - "radxa-dragon-q6a"
           - "arduino-uno-q"
+          - "bananapim4"
+          - "bananapiw2"
           - "xpressreal-t3"
           - "anbernic-rg-ds"
           - "anbernic-rg-vita-pro"
@@ -200,21 +215,31 @@ on:
           - "armsom-sige3"
           - "armsom-sige5"
           - "bananapim5pro"
+          - "boardcon-sbc3568"
+          - "bobcat-285"
+          - "bobcat-29x"
           - "dshanpi-a1"
+          - "dshanpi-a1-cm5-rpi"
           - "dshanpi-r1"
           - "easepi-a2"
+          - "easepi-r1"
+          - "eltay-rm66"
+          - "h96-max-m9"
           - "hinlink-h28k"
           - "hinlink-h66k"
           - "hinlink-h68k"
           - "hinlink-hnas"
           - "hinlink-ht2"
+          - "huidu-hd3576v"
           - "jp-tvbox-3566"
           - "kickpi-k3b"
           - "lckfb-taishanpi"
+          - "lckfb-taishanpi-3m"
           - "lubancat-3-v2"
           - "lubancat2"
           - "luckfox-core3566"
           - "mangopi-m28k"
+          - "mekotronics-r35"
           - "mixtile-edge2"
           - "nanopi-m5"
           - "nanopi-neo3-plus"
@@ -233,12 +258,16 @@ on:
           - "radxa-e25"
           - "radxa-rock-4d"
           - "radxa-zero3"
+          - "recomputer-rk3576-devkit"
+          - "recomputer-rk3576-industrial"
+          - "recomputer-rk3576-module-devkit"
           - "rk3566-box-demo"
           - "rock-2a"
           - "rock-2f"
           - "rock-3a"
           - "rock-3c"
           - "station-m2"
+          - "torder-r10d"
           - "yy3568"
           - "ztl-a568"
           - "armsom-forge1"
@@ -252,20 +281,26 @@ on:
           - "tinkerboard"
           - "xt-q8l-v10"
           - "armsom-aim7-io"
+          - "armsom-cm7s-io"
           - "armsom-sige7"
+          - "armsom-sige7s"
           - "armsom-w3"
           - "bananapim7"
+          - "boardcon-em3588"
           - "cm3588-nas"
           - "coolpi-cm5"
           - "coolpi-genbook"
           - "cyber-aib-rk3588"
           - "easepi-r2"
           - "firefly-itx-3588j"
+          - "friendlyelec-rk3588"
           - "fxblox-rk1"
+          - "h96-max-v58"
           - "hinlink-h88k"
           - "imb3588"
           - "indiedroid-nova"
           - "khadas-edge2"
+          - "lckfb-taishanpi-4m"
           - "lubancat-4"
           - "lubancat-5io"
           - "mekotronics-r58-4x4"
@@ -292,6 +327,7 @@ on:
           - "radxa-cm5-io"
           - "radxa-e52c"
           - "radxa-e54c"
+          - "recomputer-rk3588-devkit"
           - "retro-lite-cm5"
           - "rock-5-cm-rpi-cm4-io"
           - "rock-5-cmio"
@@ -316,6 +352,7 @@ on:
           - "fe-som-rk3399"
           - "fine3399"
           - "firefly-rk3399"
+          - "gameforce-ace"
           - "graperain-g3568-v2"
           - "h96-tvbox-3566"
           - "helios64"
@@ -346,6 +383,7 @@ on:
           - "orangepi4-lts"
           - "pinebook-pro"
           - "qidi-x6"
+          - "quartz64-zero"
           - "quartz64a"
           - "quartz64b"
           - "renegade"
@@ -379,20 +417,17 @@ on:
           - "nanopim3"
           - "radxa-dragon-q8b"
           - "thinkpad-x13s"
-          - "recomputer-rk3576-devkit"
-          - "recomputer-rk3576-module-devkit"
-          - "recomputer-rk3588-devkit"
           - "dg-svr-865-tiny"
-          - "oneplus-kebab"
           - "retroidpocket-rp5"
           - "retroidpocket-rpmini"
-          - "xiaomi-elish"
+          - "oneplus-negroni"
           - "ayn-odin2"
           - "ayn-odin2mini"
           - "ayn-odin2portal"
           - "ayn-thor"
           - "xiaomi-sheng"
           - "ayn-odin3"
+          - "lenovo-y700-gen4"
           - "milkv-duos-arm"
           - "milkv-duos-riscv"
           - "bananapif3"
@@ -400,7 +435,9 @@ on:
           - "musepipro"
           - "orangepir2s"
           - "orangepirv2"
+          - "firefly-aibox-k3"
           - "k3picoitx"
+          - "anbernic-rg-rotate"
           - "beaglev"
           - "unleashed"
           - "unmatched"
@@ -431,6 +468,7 @@ on:
           - "orangepiprime"
           - "orangepizeroplus"
           - "orangepizeroplus2-h5"
+          - "pbstvstick"
           - "tritium-h5"
           - "inovato-quadra"
           - "orangepi3"
@@ -440,9 +478,11 @@ on:
           - "pineh64"
           - "pineh64-b"
           - "tanix-tx6"
+          - "anbernic-rg40xxv-ddr3"
           - "bigtreetech-cb1"
           - "cherryba-m1"
           - "longanpi-3h"
+          - "mangopi-mq-quad"
           - "mellowflyc5"
           - "orangepizero2"
           - "orangepizero2w"
@@ -460,18 +500,22 @@ on:
           - "x96q"
           - "bananapim4berry"
           - "bananapim4zero"
+          - "kickpi-k2b-v2"
           - "kickpik2b"
           - "avaota-a1"
           - "orangepi-4a"
           - "radxa-cubie-a5e"
           - "longanpi-4b"
           - "olinux-som-a13"
-          - "olinux-som-a13"
           - "pocketchip-sd"
+          - "armsom-sige6"
           - "cubie-a7z"
           - "orangepi4pro"
           - "orangepizero3w"
+          - "orangepizero4"
+          - "radxa-cubie-a7a"
           - "bananapim2"
+          - "orangepia31s"
           - "bananapi"
           - "bananapim1plus"
           - "bananapipro"
@@ -488,6 +532,7 @@ on:
           - "orangepimini"
           - "pcduino3"
           - "pcduino3nano"
+          - "bananapim2berry"
           - "bananapim2plus"
           - "bananapim2ultra"
           - "bananapim2zero"
@@ -519,16 +564,17 @@ on:
           - "cubieboard4"
           - "licheepi-4a"
           - "hikey960"
-          - "jetson-nano"
           - "qemu-uboot-arm64"
           - "uefi-arm64"
           - "wdk2023"
+          - "oneplus-kebab"
+          - "uefi-arm64-dt"
+          - "xiaomi-elish"
           - "uefi-loong64"
           - "uefi-riscv64"
           - "qemu-uboot-x86"
           - "qemu-uefi-x86"
           - "uefi-x86"
-          - "uefi-arm64-dt"
           - "virtual-qemu"
           - "microzed"
       board_override:
@@ -578,7 +624,7 @@ concurrency:
 jobs:
   build:
     name: Rebuild Armbian image
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04   # upstream dropped jammy/bookworm build hosts (armbian/build 9bf0b91); noble is supported
     timeout-minutes: 360
     # nightly runs only pass this gate when the repo variable NIGHTLY_ENABLED=true
     if: github.event_name != 'schedule' || vars.NIGHTLY_ENABLED == 'true'
@@ -593,7 +639,7 @@ jobs:
       IN_RELEASE: ${{ inputs.release }}
       IN_SYNC_UPSTREAM: ${{ inputs.sync_upstream }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -658,7 +704,8 @@ jobs:
 
       - name: Build image
         run: |
-          sudo -E ./compile.sh build \
+          # non-root: the framework delegates to Docker (or sudo) itself; avoids the 'don't run as root' error
+          ./compile.sh build \
             BOARD="$BOARD" \
             BRANCH="$BRANCH" \
             RELEASE="$RELEASE" \
@@ -712,7 +759,7 @@ jobs:
 
       - name: Upload images artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: armbian-${{ env.BOARD }}-${{ env.BRANCH }}-${{ env.RELEASE }}-${{ env.DESKTOP }}
           path: output/images/
@@ -720,7 +767,7 @@ jobs:
 
       - name: Upload build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs-${{ github.run_number }}
           path: output/logs/

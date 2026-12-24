@@ -38,3 +38,11 @@ Dockerfile
 
 # Runtime symlink created by extensions/seeed-rk.sh (points into cache/sources)
 extensions/seeed_armbian_extension
+
+# Temporary clones / validation envs created during analysis (not part of the repo)
+/armbian-build/
+/.armbian-build-src/
+/.yamlcheck/
+
+# IDE safe-delete trash dirs
+/.Trash-*/

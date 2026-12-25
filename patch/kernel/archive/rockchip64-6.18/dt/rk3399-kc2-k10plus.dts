@@ -50,7 +50,7 @@
 		pinctrl-0 = <&ir_int>;
 	};
 
-	/* stock BSP: work = GPIO3_D5 (blue), standby = GPIO2_A5 (red) */
+	/* stock BSP: work = GPIO4_D5 (blue), standby = GPIO2_A5 (red) */
 	leds {
 		compatible = "gpio-leds";
 		pinctrl-names = "default";
@@ -60,7 +60,7 @@
 			label = "blue:work";
 			color = <LED_COLOR_ID_BLUE>;
 			function = LED_FUNCTION_STATUS;
-			gpios = <&gpio3 RK_PD5 GPIO_ACTIVE_HIGH>;
+			gpios = <&gpio4 RK_PD5 GPIO_ACTIVE_HIGH>;
 			linux,default-trigger = "default-on";
 			default-state = "on";
 		};
@@ -502,7 +502,7 @@
 &pinctrl {
 	leds {
 		work_led_pin: work-led-pin {
-			rockchip,pins = <3 RK_PD5 RK_FUNC_GPIO &pcfg_pull_none>;
+			rockchip,pins = <4 RK_PD5 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 
 		standby_led_pin: standby-led-pin {

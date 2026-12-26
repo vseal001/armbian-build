@@ -1,0 +1,1 @@
+SUBSYSTEM=="leds", KERNEL=="blue:work", RUN+="/bin/sh -c 'echo default-on > /sys/class/leds/blue:work/trigger'"

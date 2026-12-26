@@ -16,6 +16,7 @@
 
 /dts-v1/;
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pwm/pwm.h>
 #include "rk3399.dtsi"
 
@@ -49,21 +50,24 @@
 		pinctrl-0 = <&ir_int>;
 	};
 
-	/* per stock fdt: work LED = GPIO4_D5 (blue, timer blink once booted) */
+	/* stock BSP: work = GPIO4_D5 (blue), standby = GPIO2_A5 (red) */
 	leds {
 		compatible = "gpio-leds";
 		pinctrl-names = "default";
 		pinctrl-0 = <&work_led_pin>, <&standby_led_pin>;
 
 		work_led: led-0 {
-			label = "work";
+			label = "blue:work";
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_STATUS;
 			gpios = <&gpio4 RK_PD5 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "timer";
+			linux,default-trigger = "default-on";
 			default-state = "on";
 		};
 
 		standby_led: led-1 {
-			label = "standby";
+			label = "red:standby";
+			color = <LED_COLOR_ID_RED>;
 			gpios = <&gpio2 RK_PA5 GPIO_ACTIVE_HIGH>;
 			linux,default-trigger = "backlight";
 			default-state = "off";

@@ -10,14 +10,16 @@ ubuntu-*-cloudimg-console.log
 ### but not default (supplied) files
 !/config-docker.conf
 !/config-vagrant.conf
+# Keep the KC2 first-boot preset used by GitHub Actions builds.
+!/userpatches/
+!/userpatches/firstboot.conf
+# Local GitHub release cache and cnb.run relay files.
+/kc2-images/
 
 ### output directories
 /.tmp/
 /output/
 /cache/
-/*userpatches*/
-/userpatches
-
 ### General annoyances ###
 .DS_Store
 *~

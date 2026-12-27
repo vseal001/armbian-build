@@ -66,6 +66,26 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             return
         super().copyfile(source, outputfile)
 
+    def do_PUT(self):
+        rel = urllib.parse.unquote(self.path.lstrip("/"))
+        if rel.startswith("..") or "/" in rel:
+            self.send_error(403)
+            return
+        dest = os.path.join(self.directory, "_uploads", rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        length = int(self.headers.get("Content-Length", "0"))
+        with open(dest, "wb") as out:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                out.write(chunk)
+                remaining -= len(chunk)
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, fmt, *args):
         pass
 

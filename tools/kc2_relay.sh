@@ -13,7 +13,7 @@ mkdir -p "$ROOT"
 
 ASSET=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
   "https://api.github.com/repos/vseal001/armbian-build/releases/tags/$TAG" |
-  python3 -c 'import json,sys; print(next(a["name"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith(".img.xz")))')
+  python3 -c 'import json,sys; assets=json.load(sys.stdin)["assets"]; print(next(a["name"] for a in assets if a["name"].endswith(".img.xz")))')
 
 DST="$ROOT/kc2-latest.img.xz"
 curl -fL --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" \

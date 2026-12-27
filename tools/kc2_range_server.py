@@ -68,6 +68,8 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_PUT(self):
         rel = urllib.parse.unquote(self.path.lstrip("/"))
+        if rel.startswith("_uploads/"):
+            rel = rel[len("_uploads/"):]
         if rel.startswith("..") or "/" in rel:
             self.send_error(403)
             return

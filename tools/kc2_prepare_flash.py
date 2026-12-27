@@ -46,18 +46,14 @@ def main():
             raise SystemExit(f"unexpected root start {root_start}, want {BOOT_SECTORS}")
 
     with open(args.good_boot, "rb") as f:
-        good_mbr = f.read(512)
-        if good_mbr[510:512] != b"\x55\xaa":
-            raise SystemExit("invalid known-good MBR signature")
-        good_boot = good_mbr + f.read(BOOT_SECTORS * 512 - 512)
-
-    # Keep known-good bootcode (bytes 0..445), take only the new partition entry.
-    safe_mbr = good_mbr[:446] + mbr[446:510] + b"\x55\xaa"
-
+        good_boot = f.read(BOOT_SECTORS * 512)
+    if len(good_boot) != BOOT_SECTORS * 512 or good_boot[510:512] != b"\x55\xaa":
+        raise SystemExit("known-good boot file must be 16 MiB with a valid MBR")
+    # The known-good U-Boot reads the MBR disk signature and partition table.
+    # Take the entire first 16 MiB verbatim; adjust only the rootfs in place.
     boot_path = os.path.join(args.out, "safe_boot16.bin")
     with open(boot_path, "wb") as f:
-        f.write(safe_mbr)
-        f.write(good_boot[512:])
+        f.write(good_boot)
 
     manifest = {
         "image": args.image,

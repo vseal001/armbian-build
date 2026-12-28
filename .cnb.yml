@@ -100,9 +100,16 @@ main:
               rm -rf "$p"
             done
             git add -A
-            if git diff --cached --quiet; then
+            if ! git diff --cached --quiet; then
+              git -c commit.gpgsign=false commit -m "sync from CNB (CNB-only files excluded) [skip ci]"
+            fi
+            # The merge commit can carry CNB-only files; drop them before pushing.
+            if git cat-file -e HEAD:.cnb.yml 2>/dev/null; then
+              git rm -rq --cached .cnb.yml
+              git -c commit.gpgsign=false commit -m "remove CNB-only files [skip ci]"
+            fi
+            if [ "$(git rev-parse HEAD)" = "$(git rev-parse github/main)" ]; then
               echo "剔除后无差异，GitHub 已是最新"; exit 0
             fi
-            git -c commit.gpgsign=false commit -m "sync from CNB (CNB-only files excluded) [skip ci]"
-            git push github sync-github:main
+            git push github HEAD:main
             echo "已同步到 GitHub（已剔除 CNB 专属文件）"

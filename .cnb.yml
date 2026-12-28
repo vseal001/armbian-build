@@ -94,7 +94,14 @@ main:
             git remote add github "$GH_URL"
             git fetch github main
             git checkout -B sync-github github/main
-            git merge --no-edit "$CNB_SHA"
+            if ! git merge --no-edit "$CNB_SHA"; then
+              # CNB-only files exist only on CNB; resolve modify/delete conflicts on GitHub side.
+              for p in $CNB_ONLY; do
+                git rm -rqf --ignore-unmatch "$p" 2>/dev/null || true
+              done
+              git add -A
+              git -c commit.gpgsign=false commit --no-edit
+            fi
             for p in $CNB_ONLY; do
               git rm -rq --cached --ignore-unmatch "$p" 2>/dev/null || true
               rm -rf "$p"

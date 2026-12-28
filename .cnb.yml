@@ -120,3 +120,14 @@ main:
             fi
             git push github HEAD:main
             echo "已同步到 GitHub（已剔除 CNB 专属文件）"
+        - name: 触发 GitHub Actions 重建
+          script: |
+            set -e
+            GH_SLUG=$(printf '%s' "${GITHUB_REPO:-https://github.com/vseal001/armbian-build.git}" \
+              | sed -E 's#.*github\.com[:/]##; s#\.git$##')
+            curl -fsS -X POST \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GH_SLUG/actions/workflows/rebuild.yml/dispatches" \
+              -d '{"ref":"main"}'
+            echo "已触发 GitHub Actions rebuild（$GH_SLUG main）"

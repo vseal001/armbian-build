@@ -716,7 +716,6 @@ jobs:
             *)     exit 0 ;;
           esac
           mkdir -p userpatches/extensions
-          echo "EXT=china-apt-mirror" >> "$GITHUB_ENV"
           cat > userpatches/extensions/china-apt-mirror.sh <<EOF
           function post_repo_customize_image__china_apt_mirror() {
             for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/armbian.sources; do
@@ -787,6 +786,7 @@ jobs:
             KERNEL_CONFIGURE=no \
             DEST_LANG=zh_CN.UTF-8 \
             CONSOLE_CHAR=UTF-8 \
+            EXT="china-apt-mirror" \
             REGIONAL_MIRROR="${APT_MIRROR}" \
             DOWNLOAD_MIRROR="${DOWNLOAD_MIRROR}" \
             ROOTPWD="${DEFAULT_PASSWORD:-1234}" \

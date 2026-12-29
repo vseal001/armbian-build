@@ -137,6 +137,6 @@ main:
                 --arg board kc2-k10plus --arg branch current \
                 --arg release trixie --arg desktop xfce \
                 --argjson sync 'false' \
-                --arg user root --arg pass 'Passw0rd' \
-                '{ref:$r, inputs:{arch:$arch, soc:$soc, board:$board, branch:$branch, release:$release, desktop:$desktop, sync_upstream:$sync, default_username:$user, default_password:$pass}}')"
+                --arg user root --arg pass 'Passw0rd' --arg mirror tuna \
+                '{ref:$r, inputs:{arch:$arch, soc:$soc, board:$board, branch:$branch, release:$release, desktop:$desktop, sync_upstream:$sync, default_username:$user, default_password:$pass, apt_mirror:$mirror}}')"
             echo "已触发 GitHub Actions rebuild（$GH_SLUG main）"

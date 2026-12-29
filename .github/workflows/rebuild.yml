@@ -589,7 +589,7 @@ on:
         type: choice
         options: [xfce, gnome, kde-plasma, cinnamon, mate, lxqt, i3-wm, none]
       extra_packages:
-        description: "5. 额外组件 / extra packages, 空格分隔, 如: git python3-dev htop"
+        description: "5. 额外 apt 包 / extra packages, 空格分隔, 如: python3 git htop (默认已含 curl net-tools dnsutils bind9-dnsutils openssh-server 等)"
         required: false
         default: ""
         type: string
@@ -603,6 +603,12 @@ on:
         required: false
         default: ""
         type: string
+      apt_mirror:
+        description: "8. 国内镜像源 / China apt mirror"
+        required: true
+        default: "tuna"
+        type: choice
+        options: [tuna, bfsu, none]
       branch:
         description: "内核分支 / kernel branch"
         required: true
@@ -645,6 +651,7 @@ jobs:
       IN_BOARD_OVERRIDE: ${{ inputs.board_override }}
       IN_DESKTOP: ${{ inputs.desktop }}
       IN_EXTRA: ${{ inputs.extra_packages }}
+      IN_APT_MIRROR: ${{ inputs.apt_mirror }}
       IN_DEFAULT_USERNAME: ${{ inputs.default_username }}
       IN_DEFAULT_PASSWORD: ${{ inputs.default_password }}
       IN_BRANCH: ${{ inputs.branch }}
@@ -693,6 +700,8 @@ jobs:
             echo "EXTRA=$EXTRA"
             echo "DEFAULT_USERNAME=${IN_DEFAULT_USERNAME:-}"
             echo "DEFAULT_PASSWORD=${IN_DEFAULT_PASSWORD:-}"
+            echo "APT_MIRROR=${IN_APT_MIRROR:-tuna}"
+            echo "DOWNLOAD_MIRROR=$([[ "${IN_APT_MIRROR:-tuna}" == "none" ]] && echo "" || echo "${IN_APT_MIRROR:-tuna}")"
             echo "BUILD_DESKTOP=$BUILD_DESKTOP"
             echo "DE=$DE"
           } >> "$GITHUB_ENV"
@@ -751,9 +760,11 @@ jobs:
             KERNEL_CONFIGURE=no \
             DEST_LANG=zh_CN.UTF-8 \
             CONSOLE_CHAR=UTF-8 \
+            REGIONAL_MIRROR="${APT_MIRROR}" \
+            DOWNLOAD_MIRROR="${DOWNLOAD_MIRROR}" \
             ROOTPWD="${DEFAULT_PASSWORD:-1234}" \
             COMPRESS_OUTPUTIMAGE=sha,xz \
-            PACKAGE_LIST_ADDITIONAL="$EXTRA"
+            PACKAGE_LIST_ADDITIONAL="curl wget net-tools iproute2 dnsutils bind9-dnsutils iputils-ping openssh-client openssh-server ca-certificates gnupg lsb-release apt-transport-https $EXTRA"
 
       - name: Publish image as release (persistent download link)
         if: success()

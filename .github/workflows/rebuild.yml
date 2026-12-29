@@ -708,29 +708,34 @@ jobs:
 
       - name: Configure China apt mirror
         run: |
-          # post_repo_customize_image runs after create_sources_list_and_deploy_repo_key "image-late",
-          # so the rewritten sources.list.d/*.sources survive into the final image.
+          # post_armbian_repo_customize_image runs after image-late, so the rewritten
+          # deb822 sources under $SDCARD survive into the final image.
           case "${IN_APT_MIRROR:-tuna}" in
             tuna)  DEB_MIRROR="mirrors.tuna.tsinghua.edu.cn/debian"; SEC_MIRROR="mirrors.tuna.tsinghua.edu.cn/debian-security"; ARMBIAN_MIRROR="mirrors.tuna.tsinghua.edu.cn/armbian" ;;
             bfsu)  DEB_MIRROR="mirrors.bfsu.edu.cn/debian"; SEC_MIRROR="mirrors.bfsu.edu.cn/debian-security"; ARMBIAN_MIRROR="mirrors.bfsu.edu.cn/armbian" ;;
-            *)     exit 0 ;;
+            *)     DEB_MIRROR="deb.debian.org/debian"; SEC_MIRROR="security.debian.org/"; ARMBIAN_MIRROR="apt.armbian.com" ;;
           esac
-          mkdir -p userpatches/extensions
-          cat > userpatches/extensions/china-apt-mirror.sh <<EOF
-          function post_repo_customize_image__china_apt_mirror() {
-            for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/armbian.sources; do
+          {
+            echo "DEB_MIRROR=${DEB_MIRROR}"
+            echo "SEC_MIRROR=${SEC_MIRROR}"
+            echo "ARMBIAN_MIRROR=${ARMBIAN_MIRROR}"
+          } >> "$GITHUB_ENV"
+          cat >> config/boards/kc2-k10plus.conf <<EOF
+
+          function post_armbian_repo_customize_image__kc2_apt_mirror() {
+            for f in "\${SDCARD}/etc/apt/sources.list.d/debian.sources" "\${SDCARD}/etc/apt/sources.list.d/armbian.sources"; do
               [ -f "\$f" ] || continue
               sed -i \
-                -e 's|http://deb.debian.org/debian-security|http://${SEC_MIRROR}|g' \
-                -e 's|http://deb.debian.org/debian|http://${DEB_MIRROR}|g' \
-                -e 's|http://security.debian.org/|http://${SEC_MIRROR}|g' \
-                -e 's|http://apt.armbian.com|http://${ARMBIAN_MIRROR}|g' \
+                -e "s|http://deb.debian.org/debian-security|http://\${SEC_MIRROR}|g" \
+                -e "s|http://deb.debian.org/debian|http://\${DEB_MIRROR}|g" \
+                -e "s|http://security.debian.org/|http://\${SEC_MIRROR}|g" \
+                -e "s|http://apt.armbian.com|http://\${ARMBIAN_MIRROR}|g" \
                 "\$f"
             done
           }
           EOF
-          echo "=== china-apt-mirror.sh ==="
-          cat userpatches/extensions/china-apt-mirror.sh
+          echo "=== kc2 apt mirror hook ==="
+          tail -16 config/boards/kc2-k10plus.conf
 
       - name: Configure first-boot preset
         run: |
@@ -786,7 +791,10 @@ jobs:
             KERNEL_CONFIGURE=no \
             DEST_LANG=zh_CN.UTF-8 \
             CONSOLE_CHAR=UTF-8 \
-            EXT="china-apt-mirror" \
+            CONFIG="kc2-mirror" \
+            DEB_MIRROR="${DEB_MIRROR}" \
+            SEC_MIRROR="${SEC_MIRROR}" \
+            ARMBIAN_MIRROR="${ARMBIAN_MIRROR}" \
             REGIONAL_MIRROR="${APT_MIRROR}" \
             DOWNLOAD_MIRROR="${DOWNLOAD_MIRROR}" \
             ROOTPWD="${DEFAULT_PASSWORD:-1234}" \

@@ -708,29 +708,30 @@ jobs:
 
       - name: Configure China apt mirror
         run: |
-          # customize-image.sh runs inside the rootfs chroot at the end of the build,
-          # after Armbian has written /etc/apt/sources.list.d/*.sources.
+          # post_repo_customize_image runs after create_sources_list_and_deploy_repo_key "image-late",
+          # so the rewritten sources.list.d/*.sources survive into the final image.
           case "${IN_APT_MIRROR:-tuna}" in
             tuna)  DEB_MIRROR="mirrors.tuna.tsinghua.edu.cn/debian"; SEC_MIRROR="mirrors.tuna.tsinghua.edu.cn/debian-security"; ARMBIAN_MIRROR="mirrors.tuna.tsinghua.edu.cn/armbian" ;;
             bfsu)  DEB_MIRROR="mirrors.bfsu.edu.cn/debian"; SEC_MIRROR="mirrors.bfsu.edu.cn/debian-security"; ARMBIAN_MIRROR="mirrors.bfsu.edu.cn/armbian" ;;
             *)     exit 0 ;;
           esac
-          cat > userpatches/customize-image.sh <<EOF
-          #!/bin/bash
-          set -e
-          for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/armbian.sources; do
-            [ -f "\$f" ] || continue
-            sed -i \
-              -e 's|http://deb.debian.org/debian-security|http://${SEC_MIRROR}|g' \
-              -e 's|http://deb.debian.org/debian|http://${DEB_MIRROR}|g' \
-              -e 's|http://security.debian.org/|http://${SEC_MIRROR}|g' \
-              -e 's|http://apt.armbian.com|http://${ARMBIAN_MIRROR}|g' \
-              "\$f"
-          done
+          mkdir -p userpatches/extensions
+          echo "EXT=china-apt-mirror" >> "$GITHUB_ENV"
+          cat > userpatches/extensions/china-apt-mirror.sh <<EOF
+          function post_repo_customize_image__china_apt_mirror() {
+            for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/armbian.sources; do
+              [ -f "\$f" ] || continue
+              sed -i \
+                -e 's|http://deb.debian.org/debian-security|http://${SEC_MIRROR}|g' \
+                -e 's|http://deb.debian.org/debian|http://${DEB_MIRROR}|g' \
+                -e 's|http://security.debian.org/|http://${SEC_MIRROR}|g' \
+                -e 's|http://apt.armbian.com|http://${ARMBIAN_MIRROR}|g' \
+                "\$f"
+            done
+          }
           EOF
-          chmod +x userpatches/customize-image.sh
-          echo "=== customize-image.sh ==="
-          cat userpatches/customize-image.sh
+          echo "=== china-apt-mirror.sh ==="
+          cat userpatches/extensions/china-apt-mirror.sh
 
       - name: Configure first-boot preset
         run: |

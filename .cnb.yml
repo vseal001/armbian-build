@@ -23,6 +23,9 @@ $:
             keepAliveTimeout: 24h
         - docker
       env:
+        # 目标镜像配置：中文 locale/字体、SSH 默认 root 登录
+        DEST_LANG: zh_CN.UTF-8
+        CONSOLE_CHAR: UTF-8
         CODEBUDDY_IS_SANDBOX: "1"
         CODEBUDDY_ENV_PASSTHROUGH: >-
           CNB_TOKEN,CNB_API_ENDPOINT,CNB_BRANCH,CNB_REPO_SLUG,CNB_REPO,
@@ -129,5 +132,11 @@ main:
               -H "Authorization: Bearer $GITHUB_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/$GH_SLUG/actions/workflows/rebuild.yml/dispatches" \
-              -d '{"ref":"main"}'
+              -d "$(jq -nc --arg r main \
+                --arg arch arm64 --arg soc rockchip64 \
+                --arg board kc2-k10plus --arg branch current \
+                --arg release trixie --arg desktop xfce \
+                --argjson sync 'false' \
+                --arg user root --arg pass 'Passw0rd' \
+                '{ref:$r, inputs:{arch:$arch, soc:$soc, board:$board, branch:$branch, release:$release, desktop:$desktop, sync_upstream:$sync, default_username:$user, default_password:$pass}}')"
             echo "已触发 GitHub Actions rebuild（$GH_SLUG main）"
